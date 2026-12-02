@@ -1,0 +1,37 @@
+# Reference repositories: studied locally, never committed
+_refs/
+
+# Python
+.venv/
+__pycache__/
+*.py[cod]
+*.egg-info/
+.pytest_cache/
+.ruff_cache/
+
+# Secrets and local settings
+.env
+
+# Runtime data: videos, database, model weights
+data/*
+!data/videos/
+data/videos/*
+!data/videos/.gitkeep
+*.db
+*.pth
+*.pt
+*.onnx
+
+# Fake camera binaries
+fake_camera/bin/*
+!fake_camera/bin/.gitkeep
+
+# Frontend
+frontend/node_modules/
+frontend/dist/
+
+# OS / IDE
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/

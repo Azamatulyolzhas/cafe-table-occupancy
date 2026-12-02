@@ -1,0 +1,88 @@
+# Base configuration. Override any value with environment variables
+# (prefix TOCC_, nested keys joined with "__"), e.g. TOCC_OCCUPANCY__ENTER_SECONDS=5,
+# or put them into .env. Secrets (bot token, camera passwords) belong in .env only.
+
+app:
+  log_level: INFO
+  data_dir: data
+
+database:
+  url: sqlite:///data/tocc.db
+
+# One entry per camera. `source` is a webcam index ("0"), a file path or an rtsp:// URL.
+# Switching to a real camera only means changing `source`.
+cameras:
+  - id: cam1
+    source: "0"
+    enabled: true
+
+source:
+  reconnect_seconds: 3.0
+  open_timeout_seconds: 10.0
+  read_timeout_seconds: 10.0
+  outage_seconds: 10.0        # no frames for this long -> camera OFFLINE, tables UNKNOWN
+  loop_files: true
+  fallback_file_fps: 25.0
+
+detection:
+  backend: rfdetr
+  model_size: nano            # nano | small | medium (Apache-2.0 weights only)
+  device: auto                # auto | cpu | cuda | mps
+  resolution: 0               # 0 = model default
+  confidence: 0.4
+  nms_iou: 0.7
+  person_classes: [person]
+  item_classes: [cup, bowl, bottle, wine glass, fork, knife, spoon]
+  belonging_classes: [laptop, handbag, backpack, cell phone]
+
+tracking:
+  activation_threshold: 0.4
+  high_conf_threshold: 0.5
+  minimum_consecutive_frames: 2
+  lost_track_buffer_seconds: 5.0
+  minimum_iou: 0.1
+
+pipeline:
+  detect_fps: 2.0             # detection rate; 0 = as fast as the hardware allows
+  render_max_fps: 30.0
+  jpeg_quality: 75
+  status_heartbeat_seconds: 1.0
+
+zones:
+  dir: configs/zones
+  anchor: bottom_center       # bottom_center | center
+  min_area_fraction: 0.003    # smaller polygons are rejected (fraction of frame area)
+  min_compactness: 0.2        # thinner polygons are rejected (1 = circle, ~0 = line)
+  max_overlap_fraction: 0.1   # warn when two tables overlap more than this
+
+occupancy:
+  enter_seconds: 5.0          # presence needed to become OCCUPIED
+  leave_seconds: 20.0         # absence needed to leave OCCUPIED
+  presence_hold_seconds: 1.5  # detection gaps shorter than this are ignored
+  count_increase_delay: 2.0
+  count_decrease_delay: 10.0
+  count_empty_delay: 10.0
+  count_history_size: 10
+  after_leave_status: free    # free | needs_cleaning (needs_cleaning requires CleanlinessChecker, TODO)
+  clean_confirm_seconds: 8.0
+  item_min: 2
+  clock: wall                 # wall (live stream) | video (video timestamps, reproducible)
+  time_scale: 1.0             # 1 s of video = time_scale s of real time (timelapses)
+
+privacy:
+  blur_people: true
+  blur_kernel: 25
+
+alerts:
+  wait_alert_seconds: 300
+  clean_alert_seconds: 600
+  webhook_url: null
+
+api:
+  host: 127.0.0.1
+  port: 8000
+  cors_origins: ["http://localhost:5173"]
+
+bot:
+  enabled: false
+  allowed_chat_ids: []

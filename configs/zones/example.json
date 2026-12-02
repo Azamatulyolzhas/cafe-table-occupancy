@@ -1,0 +1,24 @@
+{
+  "camera_id": "example",
+  "reference_size": [1280, 720],
+  "anchor": "bottom_center",
+  "tables": [
+    {
+      "id": "T1",
+      "name": "Table 1",
+      "counting_polygon": [[100, 300], [420, 300], [440, 620], [80, 620]],
+      "display_polygon": [[180, 400], [360, 400], [360, 520], [180, 520]],
+      "capacity": 4
+    },
+    {
+      "id": "T2",
+      "name": "Window table",
+      "counting_polygon": [[520, 300], [860, 300], [880, 620], [500, 620]],
+      "capacity": 2,
+      "overrides": {"enter_seconds": 3, "leave_seconds": 30}
+    }
+  ],
+  "ignore": [
+    {"id": "aisle", "name": "Main aisle", "polygon": [[940, 0], [1280, 0], [1280, 720], [940, 720]]}
+  ]
+}

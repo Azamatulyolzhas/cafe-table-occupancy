@@ -1,0 +1,44 @@
+# Production-like run:      docker compose up -d --build
+# With the fake camera:     docker compose --profile fake-camera up -d --build
+#   (put a video at data/videos/test.mp4 and set the camera source to rtsp://mediamtx:8554/cam1)
+
+services:
+  tocc:
+    build: .
+    ports:
+      - "8000:8000"
+    env_file:
+      - path: .env
+        required: false
+    environment:
+      TOCC_API__HOST: 0.0.0.0
+    volumes:
+      - ./configs:/app/configs          # settings.yaml + zones/<camera>.json (edited from the dashboard)
+      - ./data:/app/data                # SQLite database (statuses only, no video)
+      - model-cache:/home/tocc/.roboflow  # RF-DETR weights, downloaded once
+    restart: unless-stopped
+
+  # --- development only: a video file looping as an RTSP camera -------------
+  mediamtx:
+    image: bluenviron/mediamtx:latest   # MIT
+    profiles: ["fake-camera"]
+    environment:
+      MTX_RTSPTRANSPORTS: tcp
+    ports:
+      - "8554:8554"
+
+  fake-camera:
+    # ffmpeg images are usually GPL builds: fine for local testing, never ship them.
+    image: linuxserver/ffmpeg:latest
+    profiles: ["fake-camera"]
+    depends_on: [mediamtx]
+    volumes:
+      - ./data/videos:/videos:ro
+    command: >
+      -re -stream_loop -1 -i /videos/test.mp4 -map 0:v:0
+      -c:v libx264 -preset veryfast -tune zerolatency -pix_fmt yuv420p
+      -f rtsp -rtsp_transport tcp rtsp://mediamtx:8554/cam1
+    restart: unless-stopped
+
+volumes:
+  model-cache:

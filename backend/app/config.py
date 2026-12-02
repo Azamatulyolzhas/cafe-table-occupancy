@@ -1,0 +1,235 @@
+"""Application settings.
+
+Priority (highest first): explicit overrides > environment variables > .env > settings.yaml.
+Environment variables use the prefix ``TOCC_`` and ``__`` between nested keys,
+e.g. ``TOCC_OCCUPANCY__ENTER_SECONDS=5``. ``TOCC_CONFIG`` points to another YAML file.
+
+Every threshold the code uses lives here; modules receive the relevant section
+instead of reading globals, so tests can pass their own values.
+"""
+
+from __future__ import annotations
+
+import os
+from contextvars import ContextVar
+from pathlib import Path
+from typing import Literal
+
+from pydantic import BaseModel, Field, SecretStr, field_validator
+from pydantic_settings import (
+    BaseSettings,
+    PydanticBaseSettingsSource,
+    SettingsConfigDict,
+    YamlConfigSettingsSource,
+)
+
+ROOT_DIR = Path(__file__).resolve().parents[2]
+DEFAULT_YAML = ROOT_DIR / "configs" / "settings.yaml"
+
+_yaml_path: ContextVar[Path | None] = ContextVar("tocc_yaml_path", default=None)
+
+Anchor = Literal["bottom_center", "center"]
+ClockMode = Literal["wall", "video"]
+ModelSize = Literal["nano", "small", "medium"]  # larger RF-DETR weights are not Apache-2.0
+
+
+def resolve_path(value: str | Path) -> Path:
+    """Resolve a config path relative to the project root."""
+    path = Path(value)
+    return path if path.is_absolute() else ROOT_DIR / path
+
+
+class AppSettings(BaseModel):
+    log_level: str = "INFO"
+    data_dir: Path = Path("data")
+
+
+class DatabaseSettings(BaseModel):
+    url: str = "sqlite:///data/tocc.db"
+
+    def resolved_url(self) -> str:
+        """SQLite URLs with relative paths are resolved against the project root."""
+        prefix = "sqlite:///"
+        if self.url.startswith(prefix) and self.url != "sqlite:///:memory:":
+            path = Path(self.url[len(prefix) :])
+            if not path.is_absolute():
+                return prefix + (ROOT_DIR / path).as_posix()
+        return self.url
+
+
+class CameraConfig(BaseModel):
+    id: str = Field(pattern=r"^[A-Za-z0-9_-]+$")
+    source: str
+    enabled: bool = True
+    zones_file: Path | None = None  # default: <zones.dir>/<id>.json
+
+
+class SourceSettings(BaseModel):
+    reconnect_seconds: float = Field(3.0, gt=0)
+    open_timeout_seconds: float = Field(10.0, gt=0)
+    read_timeout_seconds: float = Field(10.0, gt=0)
+    outage_seconds: float = Field(10.0, gt=0)
+    loop_files: bool = True
+    fallback_file_fps: float = Field(25.0, gt=0)
+
+
+class DetectionSettings(BaseModel):
+    backend: Literal["rfdetr"] = "rfdetr"  # TODO: "onnx", "openvino" (see detection/export.py)
+    model_size: ModelSize = "nano"
+    device: str = "auto"
+    resolution: int = Field(0, ge=0)
+    confidence: float = Field(0.4, gt=0, le=1)
+    nms_iou: float = Field(0.7, gt=0, le=1)
+    person_classes: list[str] = ["person"]
+    item_classes: list[str] = ["cup", "bowl", "bottle", "wine glass", "fork", "knife", "spoon"]
+    belonging_classes: list[str] = ["laptop", "handbag", "backpack", "cell phone"]
+
+
+class TrackingSettings(BaseModel):
+    activation_threshold: float = Field(0.4, gt=0, le=1)
+    high_conf_threshold: float = Field(0.5, gt=0, le=1)
+    minimum_consecutive_frames: int = Field(2, ge=1)
+    lost_track_buffer_seconds: float = Field(5.0, gt=0)
+    minimum_iou: float = Field(0.1, ge=0, le=1)
+
+
+class PipelineSettings(BaseModel):
+    detect_fps: float = Field(2.0, ge=0)  # 0 = unlimited
+    render_max_fps: float = Field(30.0, gt=0)
+    jpeg_quality: int = Field(75, ge=10, le=100)
+    status_heartbeat_seconds: float = Field(1.0, gt=0)
+
+
+class ZoneSettings(BaseModel):
+    dir: Path = Path("configs/zones")
+    anchor: Anchor = "bottom_center"
+    min_area_fraction: float = Field(0.003, ge=0, lt=1)  # of the frame area
+    min_compactness: float = Field(0.2, ge=0, le=1)  # 4*pi*A/P^2; lower = sliver
+    max_overlap_fraction: float = Field(0.1, ge=0, le=1)  # of the smaller polygon
+
+
+class OccupancySettings(BaseModel):
+    enter_seconds: float = Field(5.0, ge=0)
+    leave_seconds: float = Field(20.0, ge=0)
+    presence_hold_seconds: float = Field(1.5, ge=0)
+    count_increase_delay: float = Field(2.0, ge=0)
+    count_decrease_delay: float = Field(10.0, ge=0)
+    count_empty_delay: float = Field(10.0, ge=0)
+    count_history_size: int = Field(10, ge=1)
+    after_leave_status: Literal["free", "needs_cleaning"] = "free"
+    clean_confirm_seconds: float = Field(8.0, ge=0)
+    item_min: int = Field(2, ge=1)
+    clock: ClockMode = "wall"
+    time_scale: float = Field(1.0, gt=0)
+
+    def with_overrides(self, overrides: OccupancyOverrides | None) -> OccupancySettings:
+        """Per-table thresholds: values set in the zone file win over the global ones."""
+        if overrides is None:
+            return self
+        return self.model_copy(update=overrides.model_dump(exclude_none=True))
+
+
+class OccupancyOverrides(BaseModel):
+    """Per-table threshold overrides (stored in the zone JSON). Unset = use global."""
+
+    enter_seconds: float | None = Field(None, ge=0)
+    leave_seconds: float | None = Field(None, ge=0)
+    presence_hold_seconds: float | None = Field(None, ge=0)
+    count_increase_delay: float | None = Field(None, ge=0)
+    count_decrease_delay: float | None = Field(None, ge=0)
+    count_empty_delay: float | None = Field(None, ge=0)
+    after_leave_status: Literal["free", "needs_cleaning"] | None = None
+    clean_confirm_seconds: float | None = Field(None, ge=0)
+    item_min: int | None = Field(None, ge=1)
+
+
+class PrivacySettings(BaseModel):
+    blur_people: bool = True
+    blur_kernel: int = Field(25, ge=3)
+
+
+class AlertSettings(BaseModel):
+    wait_alert_seconds: float = Field(300, gt=0)
+    clean_alert_seconds: float = Field(600, gt=0)
+    webhook_url: str | None = None
+
+
+class ApiSettings(BaseModel):
+    host: str = "127.0.0.1"
+    port: int = Field(8000, ge=1, le=65535)
+    cors_origins: list[str] = ["http://localhost:5173"]
+
+
+class BotSettings(BaseModel):
+    enabled: bool = False
+    token: SecretStr | None = None
+    allowed_chat_ids: list[int] = []
+
+
+class Settings(BaseSettings):
+    model_config = SettingsConfigDict(
+        env_prefix="TOCC_",
+        env_nested_delimiter="__",
+        env_file=ROOT_DIR / ".env",
+        env_file_encoding="utf-8",
+        extra="ignore",
+    )
+
+    app: AppSettings = AppSettings()
+    database: DatabaseSettings = DatabaseSettings()
+    cameras: list[CameraConfig] = [CameraConfig(id="cam1", source="0")]
+    source: SourceSettings = SourceSettings()
+    detection: DetectionSettings = DetectionSettings()
+    tracking: TrackingSettings = TrackingSettings()
+    pipeline: PipelineSettings = PipelineSettings()
+    zones: ZoneSettings = ZoneSettings()
+    occupancy: OccupancySettings = OccupancySettings()
+    privacy: PrivacySettings = PrivacySettings()
+    alerts: AlertSettings = AlertSettings()
+    api: ApiSettings = ApiSettings()
+    bot: BotSettings = BotSettings()
+
+    @field_validator("cameras")
+    @classmethod
+    def _unique_camera_ids(cls, cameras: list[CameraConfig]) -> list[CameraConfig]:
+        ids = [camera.id for camera in cameras]
+        if len(ids) != len(set(ids)):
+            raise ValueError(f"camera ids must be unique: {ids}")
+        return cameras
+
+    @classmethod
+    def settings_customise_sources(
+        cls,
+        settings_cls: type[BaseSettings],
+        init_settings: PydanticBaseSettingsSource,
+        env_settings: PydanticBaseSettingsSource,
+        dotenv_settings: PydanticBaseSettingsSource,
+        file_secret_settings: PydanticBaseSettingsSource,
+    ) -> tuple[PydanticBaseSettingsSource, ...]:
+        yaml_file = _yaml_path.get() or Path(os.environ.get("TOCC_CONFIG", DEFAULT_YAML))
+        sources: list[PydanticBaseSettingsSource] = [init_settings, env_settings, dotenv_settings]
+        if yaml_file.exists():
+            sources.append(YamlConfigSettingsSource(settings_cls, yaml_file=yaml_file))
+        return tuple(sources)
+
+    def zones_path(self, camera_id: str) -> Path:
+        """Zone file of a camera: its explicit zones_file, else <zones.dir>/<camera_id>.json."""
+        for camera in self.cameras:
+            if camera.id == camera_id and camera.zones_file is not None:
+                return resolve_path(camera.zones_file)
+        return resolve_path(self.zones.dir) / f"{camera_id}.json"
+
+    def camera(self, camera_id: str) -> CameraConfig:
+        for camera in self.cameras:
+            if camera.id == camera_id:
+                return camera
+        raise KeyError(f"unknown camera {camera_id!r}")
+
+
+def load_settings(yaml_path: Path | None = None, **overrides: object) -> Settings:
+    """Build settings, optionally from another YAML file and with explicit overrides."""
+    token = _yaml_path.set(yaml_path)
+    try:
+        return Settings(**overrides)  # type: ignore[arg-type]
+    finally:
+        _yaml_path.reset(token)
