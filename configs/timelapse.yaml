@@ -1,0 +1,32 @@
+# Demo on the 15 s restaurant timelapse (data/videos/test.mp4).
+#   .venv\Scripts\tocc export-model                       (once)
+#   .venv\Scripts\tocc --config configs/timelapse.yaml run
+# Anything not set here uses the defaults from backend/app/config.py (same as settings.yaml).
+#
+# The model runs through OpenVINO on the laptop's Intel UHD graphics (~7 frames/s for the
+# model alone, vs ~1.5 with PyTorch on the CPU). The timelapse still changes every second,
+# so the file plays 2x slower to give the model several looks per second of video; the
+# scene clock follows the video, so the occupancy logic is unaffected.
+
+database:
+  url: sqlite:///data/timelapse.db   # keep demo events apart from the main database
+
+cameras:
+  - id: cam1                          # zones: configs/zones/cam1.json
+    source: data/videos/test.mp4      # loops forever
+
+source:
+  playback_rate: 1.0   # real speed; set 0.5 on slower machines to sample the timelapse densely
+
+detection:
+  backend: openvino
+  device: gpu          # Intel integrated graphics; use cpu if no Intel GPU is present
+
+pipeline:
+  detect_fps: 0        # as fast as the hardware allows
+
+occupancy:
+  clock: video         # time from the video, not the wall clock: reproducible
+  time_scale: 5        # 1 s of video = 5 s in the scene: enter 5 s = 1 s of video, leave 20 s = 4 s
+  presence_hold_seconds: 5  # = 1 s of video: timelapse motion blur hides seated guests for a few frames
+  enter_seconds: 10         # = 2 s of video: a waiter's stop or a blurred passer-by lasts ~1 s here

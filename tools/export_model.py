@@ -1,6 +1,11 @@
-"""TODO: export the detector to ONNX / OpenVINO. See backend/app/detection/export.py."""
+"""Thin wrapper: same as `tocc export-model ...` (works without installing the package)."""
 
 import sys
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "backend"))
+
+from app.cli import main
 
 if __name__ == "__main__":
-    sys.exit("Model export is not implemented yet (see backend/app/detection/export.py).")
+    sys.exit(main(["export-model", *sys.argv[1:]]))

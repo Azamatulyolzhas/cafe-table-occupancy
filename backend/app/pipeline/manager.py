@@ -29,7 +29,12 @@ class ZoneValidationError(ValueError):
 
 
 def default_detector_factory(settings: Settings) -> Detector:
-    from app.detection.rfdetr import RfDetrDetector  # heavy import: only when a real model is needed
+    # Heavy imports: only when a real model is needed.
+    if settings.detection.backend == "openvino":
+        from app.detection.openvino import OpenVinoDetector
+
+        return OpenVinoDetector(settings.detection)
+    from app.detection.rfdetr import RfDetrDetector
 
     return RfDetrDetector(settings.detection)
 

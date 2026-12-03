@@ -48,7 +48,31 @@ python tasks.py test               # тесты: без камеры, без GPU
 Ctrl+C останавливает всё), `fake-camera`, `test`, `lint`, `format`, `licenses`.
 
 Первый запуск с моделью скачивает веса RF-DETR (~350 МБ) в `~/.roboflow/models`.
-На CPU Nano обрабатывает кадр примерно за 0.2 с, поэтому 2 к/с по умолчанию идут с запасом.
+
+> **Windows: если `tocc.exe` не запускается** («Отказано в доступе» / «Permission denied»), значит,
+> Smart App Control блокирует неподписанный лаунчер, который создаёт pip. Та же команда работает
+> через Python: `.venv\Scripts\python -m app.cli run ...` (вместо `tocc run ...`).
+
+### Скорость и OpenVINO
+
+PyTorch на CPU медленный. На процессорах Intel модель нужно один раз экспортировать в OpenVINO:
+
+```powershell
+.venv\Scripts\python -m app.cli export-model      # -> data/models/rfdetr-nano-openvino/
+```
+
+и включить в конфиге `detection.backend: openvino`, `detection.device: gpu` (встроенная графика Intel)
+или `cpu`. Замер на ноутбуке с i5-13420H и Intel UHD (RF-DETR Nano, кадры 1080p, детекции одинаковые):
+
+| Вариант | мс/кадр | к/с (только модель) |
+|---|---|---|
+| PyTorch, CPU | 667 | 1.5 |
+| OpenVINO, CPU | 363 | 2.8 |
+| OpenVINO, Intel UHD (`gpu`) | 139 | 7.2 |
+
+В живом пайплайне (чтение видео 1080p, трекинг, зоны) с OpenVINO на встроенной графике получается
+~6.7 к/с против ~0.4 к/с с PyTorch. Для ориентира по железу: нужно примерно «2 кадра/с × число камер».
+Телеметрия OpenVINO в проекте выключена (`OPENVINO_TELEMETRY_OPTOUT=1`).
 
 ### Фейковая RTSP-камера
 
@@ -65,13 +89,16 @@ tocc run --source rtsp://127.0.0.1:8554/cam1
 
 ### Таймлапс
 
-Тестовое видео — 15-секундный таймлапс. Задайте `occupancy.time_scale` (1 с видео = N с сцены)
-и `occupancy.clock: video`:
+Тестовое видео (`data/videos/test.mp4`) — 15-секундный таймлапс зала. Для него есть готовый конфиг
+[configs/timelapse.yaml](configs/timelapse.yaml) (OpenVINO на встроенной графике, `clock: video`,
+`time_scale: 5`, пороги под таймлапс) и черновые зоны [configs/zones/cam1.json](configs/zones/cam1.json):
 
 ```powershell
-$env:TOCC_OCCUPANCY__CLOCK="video"; $env:TOCC_OCCUPANCY__TIME_SCALE="60"
-tocc run --source data/videos/test.mp4 --show
+.venv\Scripts\python -m app.cli --config configs/timelapse.yaml run   # затем http://127.0.0.1:8000
 ```
+
+Точность на таймлапсе мерить бессмысленно: секунда видео — это минуты жизни зала, люди смазаны.
+Для оценки нужна запись с камеры клиента в реальном времени.
 
 ## Как это устроено
 
@@ -132,7 +159,7 @@ VideoSource ──► CameraWorker ─┬─ поток детекции (detect
 ## Что работает и что пока заглушка
 
 **Работает:** источники file / webcam / RTSP с переподключением; RF-DETR с ByteTrack; зоны
-(валидация, масштабирование, ignore-зоны, CLI-калибровка, веб-редактор); state machine с
+(валидация, масштабирование, ignore-зоны, CLI-калибровка, веб-редактор); OpenVINO (CPU / встроенная графика Intel); state machine с
 таймерами, сглаживанием и `time_scale`; обработка обрыва камеры; SQLite (события, runs,
 пересборка сессий, корректное закрытие после падения); REST, WebSocket и MJPEG; дашборд
 (мониторинг, редактор зон, список посадок); ручные действия «стол убран» и «бронь»; симулятор;
@@ -141,7 +168,7 @@ VideoSource ──► CameraWorker ─┬─ поток детекции (detect
 **Заглушки с TODO и интерфейсом:** `SeatedFilter` (поза, RF-DETR Keypoint), `StaffClassifier`
 (эвристики «обходит ≥2 столов» и цвет униформы), `GhostFilter`, `CleanlinessChecker`
 (NEEDS_CLEANING по посуде), `AWAY` по личным вещам, правила и каналы алертов, метрики аналитики,
-экспорт в ONNX/OpenVINO, автоподсказка зон, миграции БД (Alembic), авторизация в API.
+детектор для ONNX/TensorRT (экспорт в ONNX уже есть), INT8-квантизация OpenVINO, автоподсказка зон, миграции БД (Alembic), авторизация в API.
 
 **Известные ограничения до появления фильтров:** официант, стоящий у стола дольше
 `enter_seconds`, делает его OCCUPIED. Человек, идущий через зону стола с коротким `enter_seconds`,

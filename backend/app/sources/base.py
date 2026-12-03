@@ -181,7 +181,7 @@ class LatestFrameReader(ABC):
                 cap.release()
 
     def _wait_until_due(self, next_due: float) -> float:
-        next_due += 1.0 / (self._fps or self.cfg.fallback_file_fps)
+        next_due += 1.0 / ((self._fps or self.cfg.fallback_file_fps) * self.cfg.playback_rate)
         delay = next_due - time.monotonic()
         if delay > 0:
             self._stop.wait(delay)

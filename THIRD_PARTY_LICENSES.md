@@ -98,6 +98,7 @@ use the supervision library API, no example code was copied.
 | Package | License | Note |
 |---|---|---|
 | rfdetr | Apache-2.0 | only Nano / Small / Medium weights (Apache-2.0); larger RF-DETR weights have another license and are blocked in config |
+| openvino, openvino-telemetry | Apache-2.0 | the model converter sends anonymous usage statistics without asking unless `OPENVINO_TELEMETRY_OPTOUT=1`; the project sets it in `detection/export.py` and `detection/openvino.py` |
 | supervision | MIT | |
 | trackers (ByteTrack) | Apache-2.0 | |
 | torch, torchvision | BSD-3-Clause (+ permissive notices) | |
@@ -123,6 +124,8 @@ Shipped in the browser bundle: react, react-dom, scheduler, konva, react-konva -
 Build-time only (not shipped): vite, @vitejs/plugin-react, tailwindcss, @tailwindcss/vite,
 typescript (Apache-2.0), lightningcss (**MPL-2.0**, used unmodified), graceful-fs (BlueOak-1.0.0,
 permissive), others MIT / ISC / BSD.
+
+Note: `kernels` (Apache-2.0, a transformers dependency for downloading GPU kernels from the Hugging Face Hub) is removed by `tasks.py setup` when Windows application control blocks its native DLL; transformers only imports it when installed and it is not used on CPU.
 
 ## 4. Development tools (not distributed)
 

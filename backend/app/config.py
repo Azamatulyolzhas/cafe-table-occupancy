@@ -71,18 +71,32 @@ class SourceSettings(BaseModel):
     outage_seconds: float = Field(10.0, gt=0)
     loop_files: bool = True
     fallback_file_fps: float = Field(25.0, gt=0)
+    # Files only: 0.25 plays 4x slower. Lets slow hardware sample a fast timelapse densely;
+    # with occupancy.clock = video the scene time is unaffected.
+    playback_rate: float = Field(1.0, gt=0)
 
 
 class DetectionSettings(BaseModel):
-    backend: Literal["rfdetr"] = "rfdetr"  # TODO: "onnx", "openvino" (see detection/export.py)
+    # rfdetr: PyTorch. openvino: exported model (tocc export-model), much faster on Intel CPUs/iGPUs.
+    backend: Literal["rfdetr", "openvino"] = "rfdetr"
     model_size: ModelSize = "nano"
+    # rfdetr: auto | cpu | cuda | mps.  openvino: auto | cpu | gpu | npu (gpu = Intel integrated graphics).
     device: str = "auto"
+    # openvino only: exported .xml; None = data/models/rfdetr-<size>-openvino/rfdetr-<size>.xml
+    model_path: Path | None = None
     resolution: int = Field(0, ge=0)
+    cpu_threads: int = Field(0, ge=0)  # torch threads on CPU; 0 = library default (often too many)
     confidence: float = Field(0.4, gt=0, le=1)
     nms_iou: float = Field(0.7, gt=0, le=1)
     person_classes: list[str] = ["person"]
     item_classes: list[str] = ["cup", "bowl", "bottle", "wine glass", "fork", "knife", "spoon"]
     belonging_classes: list[str] = ["laptop", "handbag", "backpack", "cell phone"]
+
+    def openvino_model_path(self) -> Path:
+        if self.model_path is not None:
+            return resolve_path(self.model_path)
+        name = f"rfdetr-{self.model_size}"
+        return resolve_path(Path("data/models") / f"{name}-openvino" / f"{name}.xml")
 
 
 class TrackingSettings(BaseModel):

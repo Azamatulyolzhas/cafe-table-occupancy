@@ -52,7 +52,7 @@ from app.zones.models import CameraZones
 log = logging.getLogger(__name__)
 
 RUN_HEARTBEAT_SECONDS = 10.0
-FPS_WINDOW_SECONDS = 3.0
+FPS_WINDOW_SECONDS = 10.0  # long enough to show slow CPU detection (< 1 fps)
 
 
 class RateMeter:

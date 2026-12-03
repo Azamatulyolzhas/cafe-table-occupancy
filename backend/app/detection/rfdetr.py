@@ -41,6 +41,10 @@ class RfDetrDetector:
         model_cls = {"nano": rfdetr.RFDETRNano, "small": rfdetr.RFDETRSmall, "medium": rfdetr.RFDETRMedium}
         self.cfg = cfg
         self._device = _pick_device(cfg.device)
+        if self._device == "cpu" and cfg.cpu_threads:
+            import torch
+
+            torch.set_num_threads(cfg.cpu_threads)
         kwargs: dict[str, object] = {"device": self._device}
         if cfg.resolution:
             kwargs["resolution"] = cfg.resolution

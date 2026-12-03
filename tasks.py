@@ -95,9 +95,23 @@ def task_setup(args: argparse.Namespace) -> int:
             return code
     code = _run([VENV_PY, "-m", "pip", "install", "--upgrade", "pip"])
     code = code or _run([VENV_PY, "-m", "pip", "install", "-e", ".[dev]"])
+    if code == 0:
+        _drop_blocked_kernels()
     if code == 0 and not args.no_frontend and (FRONTEND / "package.json").exists():
         code = _run([_npm(), "install"], cwd=FRONTEND)
     return code
+
+
+def _drop_blocked_kernels() -> None:
+    """Windows Smart App Control may block the native DLL of `kernels` (pulled in by transformers).
+
+    The package only downloads GPU kernels from the Hugging Face Hub and transformers imports it only
+    when installed, so removing it is safe for us; keeping it would make `import rfdetr` fail.
+    """
+    probe = subprocess.run([str(VENV_PY), "-c", "import kernels"], capture_output=True, text=True)
+    if probe.returncode != 0 and "DLL load failed" in probe.stderr:
+        print("`kernels` is blocked by Windows application control; removing it (not needed on CPU).")
+        _run([VENV_PY, "-m", "pip", "uninstall", "-y", "kernels"])
 
 
 def task_run(args: argparse.Namespace, extra: list[str]) -> int:

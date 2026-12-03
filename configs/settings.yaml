@@ -23,12 +23,15 @@ source:
   outage_seconds: 10.0        # no frames for this long -> camera OFFLINE, tables UNKNOWN
   loop_files: true
   fallback_file_fps: 25.0
+  playback_rate: 1.0         # files only: <1 plays slower (dense sampling of timelapses on slow CPUs)
 
 detection:
-  backend: rfdetr
+  backend: rfdetr             # rfdetr (PyTorch) | openvino (run `tocc export-model` first; ~5x faster on Intel)
   model_size: nano            # nano | small | medium (Apache-2.0 weights only)
-  device: auto                # auto | cpu | cuda | mps
+  device: auto                # rfdetr: auto | cpu | cuda | mps;  openvino: auto | cpu | gpu | npu
+  model_path: null            # openvino: .xml file; null = data/models/rfdetr-<size>-openvino/rfdetr-<size>.xml
   resolution: 0               # 0 = model default
+  cpu_threads: 0              # torch threads on CPU; 0 = default. 4 was fastest on an i5-13420H
   confidence: 0.4
   nms_iou: 0.7
   person_classes: [person]

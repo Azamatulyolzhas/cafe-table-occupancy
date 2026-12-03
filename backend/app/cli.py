@@ -7,6 +7,7 @@ tocc calibrate --source data/videos/test.mp4 --camera-id cam1
 tocc simulate --duration 1800         occupancy logic on simulated detections (fast)
 tocc evaluate --truth gt.csv --camera-id cam1
 tocc extract-frames --video data/videos/test.mp4 --out data/frames --every 2
+tocc export-model                     export RF-DETR to OpenVINO (fast on Intel CPUs/iGPUs)
 tocc db init
 """
 
@@ -184,6 +185,19 @@ def cmd_extract_frames(args: argparse.Namespace, settings: Settings) -> int:
     return 0
 
 
+def cmd_export_model(args: argparse.Namespace, settings: Settings) -> int:
+    from app.detection.export import export_model
+
+    cfg = settings.detection
+    if args.size:
+        cfg = cfg.model_copy(update={"model_size": args.size})
+    path = export_model(cfg, args.format, Path(args.out) if args.out else None)
+    print(f"Exported: {path}")
+    if args.format == "openvino":
+        print("Use it: set detection.backend: openvino (and device: gpu for Intel graphics) in the config")
+    return 0
+
+
 def cmd_db(args: argparse.Namespace, settings: Settings) -> int:
     from app.storage import init_db, make_engine
 
@@ -240,6 +254,12 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--out", default="data/frames")
     p.add_argument("--every", type=float, default=2.0, help="seconds between frames")
     p.set_defaults(func=cmd_extract_frames)
+
+    p = sub.add_parser("export-model", help="export the detector (OpenVINO / ONNX)")
+    p.add_argument("--format", choices=["openvino", "onnx"], default="openvino")
+    p.add_argument("--size", choices=["nano", "small", "medium"], help="default: detection.model_size")
+    p.add_argument("--out", help="output folder (default: data/models/rfdetr-<size>-<format>)")
+    p.set_defaults(func=cmd_export_model)
 
     p = sub.add_parser("db", help="database commands")
     p.add_argument("action", choices=["init"])

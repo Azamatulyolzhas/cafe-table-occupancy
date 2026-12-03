@@ -1,28 +1,52 @@
-"""Model export for faster CPU / edge inference (TODO).
+"""Export the detector for faster inference.
 
-Plan:
-* ONNX: RF-DETR models expose ``model.export()`` which writes an ONNX graph;
-  run it with onnxruntime (MIT) behind an ``OnnxDetector`` that implements the
-  same Detector protocol (pre/post-processing must match RF-DETR's).
-* OpenVINO (Apache-2.0): convert the ONNX file for Intel CPUs / iGPUs, which
-  is the likely hardware of a cafe mini-PC.
-* Keep per-model metadata next to the weights: input resolution, class names
-  and the confidence threshold with the best F1 on the validation split
-  (validation split by whole time blocks, not random frames).
+* ``openvino`` (implemented): Intel CPUs, integrated GPUs and NPUs, the likely
+  hardware of a cafe mini-PC. Used by OpenVinoDetector.
+* ``onnx`` (exported, no detector yet): for onnxruntime (MIT) on other hardware.
+  TODO: OnnxDetector, and TensorRT for NVIDIA / Jetson.
+
+TODO: INT8 quantisation with calibration frames from the client's camera
+(rfdetr ``quantization=`` / ``calibration_data=``); keep per-model metadata
+next to the weights: the confidence threshold with the best F1 on a validation
+split made of whole time blocks, not random frames.
 """
 
 from __future__ import annotations
 
+import logging
+import os
 from pathlib import Path
+from typing import Literal
 
-from app.config import DetectionSettings
+from app.config import DetectionSettings, resolve_path
+
+log = logging.getLogger(__name__)
+
+ExportFormat = Literal["openvino", "onnx"]
 
 
-def export_onnx(cfg: DetectionSettings, output: Path) -> Path:
-    """TODO: export the configured RF-DETR model to ONNX."""
-    raise NotImplementedError("ONNX export is not implemented yet")
+def export_model(
+    cfg: DetectionSettings, fmt: ExportFormat = "openvino", output_dir: Path | None = None
+) -> Path:
+    """Export the configured RF-DETR size; returns the model file (.xml for OpenVINO, .onnx for ONNX)."""
+    # The OpenVINO converter sends usage statistics unless opted out.
+    os.environ.setdefault("OPENVINO_TELEMETRY_OPTOUT", "1")
+    import rfdetr
 
-
-def export_openvino(onnx_path: Path, output_dir: Path) -> Path:
-    """TODO: convert an ONNX model to OpenVINO IR."""
-    raise NotImplementedError("OpenVINO export is not implemented yet")
+    model_cls = {"nano": rfdetr.RFDETRNano, "small": rfdetr.RFDETRSmall, "medium": rfdetr.RFDETRMedium}
+    name = f"rfdetr-{cfg.model_size}"
+    if output_dir is None:
+        output_dir = (
+            cfg.openvino_model_path().parent
+            if fmt == "openvino"
+            else resolve_path(Path("data/models") / f"{name}-onnx")
+        )
+    output_dir.mkdir(parents=True, exist_ok=True)
+    kwargs: dict[str, object] = {"device": "cpu"}
+    if cfg.resolution:
+        kwargs["resolution"] = cfg.resolution
+    log.info("Exporting %s to %s in %s", name, fmt, output_dir)
+    model = model_cls[cfg.model_size](**kwargs)
+    path = Path(model.export(output_dir=str(output_dir), format=fmt, verbose=False))
+    log.info("Exported %s", path)
+    return path
