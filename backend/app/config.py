@@ -157,6 +157,20 @@ class OccupancyOverrides(BaseModel):
     item_min: int | None = Field(None, ge=1)
 
 
+class FilterSettings(BaseModel):
+    """Who counts as a guest (see occupancy/filters.py). Times are scene seconds."""
+
+    settled_enabled: bool = True
+    settle_seconds: float = Field(3.0, ge=0)  # stand/sit still in a table zone before counting
+    move_ratio: float = Field(0.35, gt=0)  # "still" = anchor moved less than this x box height
+    count_untracked: bool = True  # people the tracker has not confirmed yet count as settled
+    staff_roaming_enabled: bool = True
+    visit_seconds: float = Field(2.0, ge=0)  # still this long at a table = a visit
+    staff_min_tables: int = Field(2, ge=2)  # completed visits at this many tables = staff
+    guest_confirm_seconds: float = Field(60.0, gt=0)  # still this long at one table = guest for good
+    track_forget_seconds: float = Field(30.0, gt=0)  # drop history of tracks not seen this long
+
+
 class PrivacySettings(BaseModel):
     blur_people: bool = True
     blur_kernel: int = Field(25, ge=3)
@@ -198,6 +212,7 @@ class Settings(BaseSettings):
     pipeline: PipelineSettings = PipelineSettings()
     zones: ZoneSettings = ZoneSettings()
     occupancy: OccupancySettings = OccupancySettings()
+    filters: FilterSettings = FilterSettings()
     privacy: PrivacySettings = PrivacySettings()
     alerts: AlertSettings = AlertSettings()
     api: ApiSettings = ApiSettings()

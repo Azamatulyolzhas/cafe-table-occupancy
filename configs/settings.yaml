@@ -72,6 +72,17 @@ occupancy:
   clock: wall                 # wall (live stream) | video (video timestamps, reproducible)
   time_scale: 1.0             # 1 s of video = time_scale s of real time (timelapses)
 
+filters:                      # who counts as a guest (scene seconds)
+  settled_enabled: true       # must stand/sit still in a table zone: passers-by never count
+  settle_seconds: 3.0
+  move_ratio: 0.35            # "still" = moved less than this x person box height
+  count_untracked: true       # people not yet confirmed by the tracker count as settled
+  staff_roaming_enabled: true # stood still at >= staff_min_tables tables and left = staff
+  visit_seconds: 2.0
+  staff_min_tables: 2
+  guest_confirm_seconds: 60   # sat still this long at one table = guest for good
+  track_forget_seconds: 30
+
 privacy:
   blur_people: true
   blur_kernel: 25

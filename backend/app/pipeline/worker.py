@@ -31,22 +31,15 @@ from app.domain import Frame, ManualAction, SourceStatus
 from app.events import EventBus
 from app.occupancy.clock import Clock, make_clock
 from app.occupancy.engine import OccupancyStrategy, TimerOccupancyEngine
-from app.occupancy.filters import (
-    GhostFilter,
-    IgnoreZoneFilter,
-    NoStaffClassifier,
-    PersonFilter,
-    SeatedFilter,
-    StaffClassifier,
-)
+from app.occupancy.filters import StaffClassifier
 from app.occupancy.models import StatusChange, TableState
+from app.pipeline.guests import GuestSelector
 from app.pipeline.observe import build_observations, select_classes
 from app.sources.base import VideoSource
 from app.storage.repository import Repository
 from app.tracking.base import Tracker
 from app.visualization.draw import draw_overlay
 from app.visualization.privacy import blur_people
-from app.zones.assign import assign_to_tables
 from app.zones.models import CameraZones
 
 log = logging.getLogger(__name__)
@@ -118,7 +111,7 @@ class CameraWorker:
         self.repo = repo
         self.strategy = strategy or TimerOccupancyEngine(camera_id, settings.occupancy)
         self.clock = clock or make_clock(settings.occupancy.clock, settings.occupancy.time_scale)
-        self.staff_classifier = staff_classifier or NoStaffClassifier()
+        self._staff_override = staff_classifier  # None = from settings.filters
 
         self._lock = threading.RLock()
         self._stop = threading.Event()
@@ -142,7 +135,7 @@ class CameraWorker:
         self._last_scene_now: float | None = None
         self._last_wall: float | None = None
         self._last_status_push = 0.0
-        self._filters: list[PersonFilter] = [IgnoreZoneFilter(self._anchor()), GhostFilter(), SeatedFilter()]
+        self._guests = GuestSelector(settings.filters, self._anchor(), staff_classifier)
 
     # ------------------------------------------------------------------ lifecycle
 
@@ -262,27 +255,24 @@ class CameraWorker:
         detections = self.detector.detect(frame.image)
         names = self.detector.class_names
         cfg = self.settings.detection
+        # Track everyone (aisles included) so a waiter keeps one id; filters decide who counts.
         people = select_classes(detections, names, cfg.person_classes)
-        if zones is not None:
-            for person_filter in self._filters:
-                people = person_filter.apply(people, frame, zones)
         people = self.tracker.update(people, timestamp=frame.wall_ts)
         self._detect_rate.tick()
 
         changes: list[StatusChange] = []
         if zones is not None and zones.tables:
-            anchor = self._anchor()
-            staff = self.staff_classifier.is_staff(
-                people, frame, assign_to_tables(people.xyxy, zones, anchor)
-            )
+            selection = self._guests.select(people, zones, now, frame)
             observations = build_observations(
                 people,
                 zones,
-                anchor,
-                staff,
+                self._anchor(),
+                selection.staff,
                 items=select_classes(detections, names, cfg.item_classes),
                 belongings=select_classes(detections, names, cfg.belonging_classes),
                 class_names=names,
+                eligible=selection.eligible,
+                table_index=selection.table_index,
             )
             with self._lock:
                 changes = self.strategy.update(observations, now)
@@ -299,7 +289,7 @@ class CameraWorker:
                 self._scaled = zones.scaled_to(*size) if zones is not None else None
                 if self._zones_dirty and zones is not None:
                     self.strategy.set_zones(zones, now)
-                    self._filters[0] = IgnoreZoneFilter(self._anchor())
+                    self._guests = GuestSelector(self.settings.filters, self._anchor(), self._staff_override)
                     if self.repo is not None:
                         self.repo.sync_tables(zones)
                 self._zones_dirty = False

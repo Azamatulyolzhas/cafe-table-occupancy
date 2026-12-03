@@ -32,7 +32,9 @@ class SimConfig:
     arrivals_per_minute: float = 1.5
     stay_seconds: tuple[float, float] = (90.0, 240.0)
     staff_count: int = 1
-    staff_stop_seconds: tuple[float, float] = (2.0, 4.0)
+    staff_stop_seconds: tuple[float, float] = (2.0, 8.0)  # taking an order, serving, clearing
+    staff_stop_radius: tuple[float, float] = (0.6, 1.3)  # x table half-size: often inside the zone
+    id_switch_probability: float = 0.002  # per person and frame: the tracker gives a new id
     walk_speed_px: float = 120.0
     miss_probability: float = 0.1  # a person is not detected in a frame
     jitter_px: float = 3.0
@@ -126,10 +128,13 @@ class Simulator:
         """What an imperfect detector would report for the current moment."""
         box_w = self.cfg.person_size[0] * self.width
         box_h = self.cfg.person_size[1] * self.height
-        boxes = []
+        boxes, ids = [], []
         for p in self.people:
+            if self.rng.random() < self.cfg.id_switch_probability:
+                p.pid, self._next_id = self._next_id, self._next_id + 1
             if self.rng.random() < self.cfg.miss_probability:
                 continue
+            ids.append(p.pid)
             x, y = p.pos + np.array(
                 [self.rng.gauss(0, self.cfg.jitter_px), self.rng.gauss(0, self.cfg.jitter_px)]
             )
@@ -142,7 +147,10 @@ class Simulator:
         )
         n = len(xyxy)
         return sv.Detections(
-            xyxy=xyxy, confidence=np.full(n, 0.9, dtype=np.float32), class_id=np.full(n, PERSON_CLASS_ID)
+            xyxy=xyxy,
+            confidence=np.full(n, 0.9, dtype=np.float32),
+            class_id=np.full(n, PERSON_CLASS_ID),
+            tracker_id=np.array(ids, dtype=int),  # a near-perfect tracker (see id_switch_probability)
         )
 
     def truth(self) -> dict[str, int]:
@@ -176,11 +184,13 @@ class Simulator:
         return cx, cy
 
     def _random_table_point(self) -> tuple[float, float]:
-        """A spot just outside a random table (where a waiter stands)."""
+        """Where a waiter stands at a random table: at its edge, often inside the zone."""
         table = self.zones.tables[self.rng.randrange(len(self.zones.tables))]
         cx, cy = polygon_centroid(table.counting_polygon)
         angle = self.rng.uniform(0, 2 * math.pi)
-        radius = max(abs(cx - x) for x, _ in table.counting_polygon) * 1.3
+        radius = max(abs(cx - x) for x, _ in table.counting_polygon) * self.rng.uniform(
+            *self.cfg.staff_stop_radius
+        )
         return (
             min(max(cx + radius * math.cos(angle), 0), self.width - 1),
             min(max(cy + radius * math.sin(angle), 0), self.height - 1),

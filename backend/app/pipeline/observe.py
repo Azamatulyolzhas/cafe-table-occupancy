@@ -47,11 +47,19 @@ def build_observations(
     items: sv.Detections | None = None,
     belongings: sv.Detections | None = None,
     class_names: Mapping[int, str] | None = None,
+    eligible: np.ndarray | None = None,
+    table_index: np.ndarray | None = None,
 ) -> dict[str, TableObservation]:
-    """One TableObservation per table. ``staff_mask`` marks people who are staff."""
+    """One TableObservation per table.
+
+    ``staff_mask`` marks staff; ``eligible`` marks people who passed the guest filters
+    (see pipeline/guests.py). A guest is at the table, eligible and not staff.
+    """
     names = class_names or {}
-    table_index = assign_to_tables(people.xyxy, zones, anchor)
+    if table_index is None:
+        table_index = assign_to_tables(people.xyxy, zones, anchor)
     staff = staff_mask if staff_mask is not None else np.zeros(len(people), dtype=bool)
+    ok = eligible if eligible is not None else np.ones(len(people), dtype=bool)
     track_ids = people.tracker_id if people.tracker_id is not None else np.full(len(people), -1)
     item_counts = _objects_per_table(items, zones, anchor, names)
     belonging_counts = _objects_per_table(belongings, zones, anchor, names)
@@ -59,7 +67,7 @@ def build_observations(
     observations: dict[str, TableObservation] = {}
     for i, table in enumerate(zones.tables):
         here = table_index == i
-        guests = here & ~staff
+        guests = here & ~staff & ok
         observations[table.id] = TableObservation(
             table_id=table.id,
             guests=int(guests.sum()),

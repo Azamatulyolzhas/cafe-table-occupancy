@@ -127,8 +127,8 @@ def cmd_calibrate(args: argparse.Namespace, settings: Settings) -> int:
 
 
 def cmd_simulate(args: argparse.Namespace, settings: Settings) -> int:
-    from app.config import ROOT_DIR
-    from app.simulation.run import simulate
+    from app.config import ROOT_DIR, FilterSettings
+    from app.simulation.run import SimulationResult, simulate
     from app.simulation.simulator import SimConfig
     from app.zones.io import load_zones
 
@@ -136,22 +136,34 @@ def cmd_simulate(args: argparse.Namespace, settings: Settings) -> int:
         resolve_path(args.zones) if args.zones else ROOT_DIR / "configs" / "zones" / "example.json"
     )
     cfg = SimConfig(staff_count=args.staff, arrivals_per_minute=args.arrivals)
-    result = simulate(
-        zones,
-        settings.occupancy,
-        zones.anchor or settings.zones.anchor,
-        args.duration,
-        fps=settings.pipeline.detect_fps or 2.0,
-        sim_cfg=cfg,
-        seed=args.seed,
-        start_time=0.0,
-    )
-    for e in result.events:
-        print(f"{e.at:8.1f}s  {e.table_id:6} {e.old.value:>15} -> {e.new.value:<15} people={e.people}")
-    print(
-        f"\n{len(result.events)} events; agreement with ground truth (outside confirmation delays): "
-        f"{result.agreement:.1%} of {result.samples} samples"
-    )
+
+    def run(filters: FilterSettings | None) -> SimulationResult:
+        return simulate(
+            zones,
+            settings.occupancy,
+            zones.anchor or settings.zones.anchor,
+            args.duration,
+            fps=settings.pipeline.detect_fps or 2.0,
+            sim_cfg=cfg,
+            seed=args.seed,
+            start_time=0.0,
+            filters=filters,
+        )
+
+    result = run(None if args.no_filters else settings.filters)
+    if args.events:
+        for e in result.events:
+            print(f"{e.at:8.1f}s  {e.table_id:6} {e.old.value:>15} -> {e.new.value:<15} people={e.people}")
+    runs = [("guest filters off" if args.no_filters else "guest filters on", result)]
+    if args.compare and not args.no_filters:
+        runs.append(("guest filters off", run(None)))
+    print(f"{args.duration:.0f} s simulated, {args.staff} waiter(s); outside confirmation delays:")
+    for label, r in runs:
+        n = max(1, r.samples)
+        print(
+            f"  {label:18} agreement {r.agreement:6.1%}   falsely occupied {r.false_occupied / n:5.1%}"
+            f"   guests missed {r.missed_occupied / n:5.1%}   events {len(r.events)}"
+        )
     return 0
 
 
@@ -239,6 +251,9 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--staff", type=int, default=1)
     p.add_argument("--arrivals", type=float, default=1.5, help="parties per minute")
     p.add_argument("--zones")
+    p.add_argument("--no-filters", action="store_true", help="count everybody in a zone")
+    p.add_argument("--compare", action="store_true", help="also run without guest filters")
+    p.add_argument("--events", action="store_true", help="print every status change")
     p.set_defaults(func=cmd_simulate)
 
     p = sub.add_parser("evaluate", help="compare a run with ground truth CSV")
