@@ -1,6 +1,12 @@
-# Table Occupancy
+# Cafe Table Occupancy
 
-Система по видео с камер определяет, заняты ли столики в кафе. Это каркас: рабочий минимум
+**EN:** Detects whether cafe/restaurant tables are free or occupied from CCTV video. RF-DETR (Apache-2.0)
+people detection, ByteTrack tracking, polygon table zones, a timer-based occupancy state machine with
+filters for passers-by and waiters, an event log in SQLite, a FastAPI backend (REST, WebSocket, MJPEG)
+and a React dashboard with a zone editor. Runs on CPU; OpenVINO makes it ~5x faster on Intel graphics.
+No video is stored, only statuses. Documentation below is in Russian.
+
+**RU:** Система по видео с камер определяет, заняты ли столики в кафе. Это каркас: рабочий минимум
 и расширяемая архитектура. Своих данных пока нет, поэтому используется предобученная модель
 RF-DETR (COCO). Тестировать можно на видеофайлах, веб-камере и встроенном симуляторе.
 
