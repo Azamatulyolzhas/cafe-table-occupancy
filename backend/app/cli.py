@@ -215,7 +215,7 @@ def cmd_dataset(args: argparse.Namespace, settings: Settings) -> int:
     from app.training.datasets import api_key, download_source, load_manifest, merge
 
     manifest = load_manifest(Path(args.manifest) if args.manifest else None)
-    sources = [s for s in manifest.sources if not args.only or s.name in args.only]
+    sources = [s for s in manifest.sources if (s.name in args.only if args.only else s.enabled)]
     if args.action == "download":
         key = api_key()
         for source in sources:

@@ -54,6 +54,7 @@ class SourceDataset(BaseModel):
     license: str
     url: str
     note: str = ""
+    enabled: bool = True  # disabled sources stay documented in the manifest but are skipped
     classes: dict[str, str]  # source class name (case-insensitive) -> our class
 
 

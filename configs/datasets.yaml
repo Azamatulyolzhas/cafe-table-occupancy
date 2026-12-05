@@ -18,7 +18,7 @@ sources:
     version: null              # null = latest version
     license: CC BY 4.0
     url: https://universe.roboflow.com/b-harald/senus
-    note: 2520 images, ceiling-mounted cameras
+    note: 2520 images, ceiling-mounted cameras; Customer 15985 / Staff 1357 boxes; images stretched to 640x640
     classes:                   # source class (case-insensitive) -> our class
       customer: guest
       staff: staff
@@ -32,6 +32,10 @@ sources:
     license: CC BY 4.0
     url: https://universe.roboflow.com/test-mlher/restaurant-xdxm2
     note: 1053 images, ceiling-mounted cameras
+    # Disabled 2026-12-06: the Roboflow API reports exactly the same class counts as SENUS
+    # (Customer 15985, Staff 1357), so it is very likely a copy of it. Using both would put the
+    # same frames into training and evaluation and inflate the metrics.
+    enabled: false
     classes:
       customer: guest
       staff: staff
@@ -42,7 +46,9 @@ sources:
     version: null
     license: CC BY 4.0
     url: https://universe.roboflow.com/restsurv/restaurant-surveillance
-    note: 101 images, mostly ceiling-mounted cameras; class names to confirm after download
+    note: 101 images, mostly ceiling-mounted cameras
+    # Disabled 2026-12-06: its only class is `human` (1613 boxes), no guest/staff split.
+    enabled: false
     classes:
       customer: guest
       guest: guest
