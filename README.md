@@ -108,29 +108,43 @@ tocc run --source rtsp://127.0.0.1:8554/cam1
 
 ## Дообучение модели (гость / персонал / грязный стол)
 
-Готовая модель RF-DETR обучена на COCO и знает «человека», но не «официанта». Её можно дообучить
-(fine-tuning, не с нуля) на публичных датасетах с камер в ресторанах. Список, лицензии и перевод
-классов лежат в [configs/datasets.yaml](configs/datasets.yaml): сейчас там около 3 700 картинок
-с потолочных камер под CC BY 4.0.
+Готовая модель RF-DETR обучена на COCO и знает «человека», но не «официанта» и не «грязный стол».
+Её можно дообучить (fine-tuning, не с нуля) на публичных данных с камер в кафе. Источники, лицензии
+и перевод классов лежат в [configs/datasets.yaml](configs/datasets.yaml). Сейчас используется только
+SENUS (CC BY 4.0), почему именно он, написано там же.
+
+Дообучение заменяет «голову» модели: модель, обученная только на `table_dirty`, перестаёт видеть людей.
+Поэтому грязный стол учится **отдельной второй моделью**.
 
 1. Бесплатный аккаунт на roboflow.com → Settings → API Keys → в `.env` строка `ROBOFLOW_API_KEY=...`.
-2. Скачать и объединить (локально или в Colab):
+2. Скачать и собрать данные (локально или в Colab):
    ```powershell
    .venv\Scripts\python -m app.cli dataset download
-   .venv\Scripts\python -m app.cli dataset merge   # -> data/datasets/merged + ATTRIBUTION.md, REPORT.txt
+   .venv\Scripts\python -m app.cli dataset build table_dirty   # -> data/datasets/table_dirty
+   .venv\Scripts\python -m app.cli dataset merge               # все классы -> data/datasets/merged (эксперимент)
    ```
-3. Обучить в Google Colab на бесплатной видеокарте: [notebooks/finetune_colab.ipynb](notebooks/finetune_colab.ipynb)
-   (на CPU без NVIDIA обучение заняло бы дни).
-4. Положить полученный `rfdetr-nano-cafe.pth` в `data/models/` и в конфиге задать:
-   ```yaml
-   detection:
-     checkpoint: data/models/rfdetr-nano-cafe.pth
-     person_classes: [guest, staff]
-     staff_classes: [staff]        # модель сама отмечает персонал
-   ```
-   Для скорости: `python -m app.cli export-model`, затем `backend: openvino`.
+   `build table_dirty` берёт только кадры SENUS, где размечены столы (кадры `videos_*` размечены
+   только по людям и выкидываются), оставляет кадры без грязных столов как негативы и заново делит
+   train / valid / test **по дням**. Так кадры одного момента с разных камер не попадают одновременно
+   в обучение и в тест. Сейчас выходит 1035 / 209 / 203 кадров и 3233 рамки. Правила задаются
+   в разделе `tasks:` того же файла, отчёт пишется в `REPORT.txt`.
+3. Обучить в Google Colab на бесплатной видеокарте: [notebooks/finetune_colab.ipynb](notebooks/finetune_colab.ipynb),
+   `TASK = "table_dirty"` (на CPU без NVIDIA обучение заняло бы дни). Главная метрика `test/mAP_50`.
+   Камеры в тестовых днях те же, что в обучении, поэтому в новом кафе результат будет ниже.
+4. Положить `rfdetr-nano-table_dirty.pth` в `data/models/`. Подключение к статусу `NEEDS_CLEANING`
+   (`CleanlinessChecker`) будет следующим шагом. В `detection.checkpoint` эту модель **не** ставить.
 
-CC BY 4.0 требует указывать авторов: `dataset merge` пишет `ATTRIBUTION.md`. Его нужно хранить вместе
+Модель «гость / персонал» (`TASK = "all"`) пока экспериментальная: в SENUS размечены только головы.
+Её подключение:
+```yaml
+detection:
+  checkpoint: data/models/rfdetr-nano-all.pth
+  person_classes: [guest, staff]
+  staff_classes: [staff]        # модель сама отмечает персонал
+```
+Для скорости: `python -m app.cli export-model`, затем `backend: openvino`.
+
+CC BY 4.0 требует указывать авторов: `dataset merge` и `dataset build` пишут `ATTRIBUTION.md`. Его нужно хранить вместе
 с моделью и упоминать в документации продукта.
 
 ## Как это устроено

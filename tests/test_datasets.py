@@ -60,6 +60,7 @@ def test_repository_manifest_is_valid():
     assert m.classes == ["guest", "staff", "table_dirty"]
     assert {s.name for s in m.sources} >= {"senus", "restaurant-staff-customer"}
     assert all("CC BY" in s.license for s in m.sources)
+    assert m.tasks["table_dirty"].classes == ["table_dirty"]
 
 
 def test_manifest_rejects_mapping_to_unknown_class(tmp_path: Path):
@@ -121,3 +122,88 @@ def test_missing_api_key_explains_what_to_do(monkeypatch: pytest.MonkeyPatch, tm
     monkeypatch.setattr(ds, "ROOT_DIR", tmp_path)  # no .env there
     with pytest.raises(RuntimeError, match="ROBOFLOW_API_KEY"):
         ds.api_key()
+
+
+def task_manifest(tmp_path: Path) -> ds.DatasetManifest:
+    m = manifest(tmp_path)
+    task = ds.TrainingTask(
+        classes=["table_dirty"],
+        exclude=["^skip_"],
+        group_by=r"day(\d)",
+        valid_fraction=0.25,
+        test_fraction=0.25,
+    )
+    return m.model_copy(update={"sources": m.sources[1:], "tasks": {"table_dirty": task}})
+
+
+def write_named(split_dir: Path, names: list[str], boxes: dict[str, list[int]]) -> None:
+    """Export split with given file names; boxes: file name -> category ids (1 waiter, 2 dirty_table)."""
+    split_dir.mkdir(parents=True)
+    images, anns = [], []
+    for i, name in enumerate(names):
+        (split_dir / name).write_bytes(b"\xff\xd8fake")
+        images.append({"id": i, "file_name": name, "width": 640, "height": 640})
+        for cat in boxes.get(name, []):
+            anns.append({"id": len(anns), "image_id": i, "category_id": cat, "bbox": [1, 2, 30, 40]})
+    cats = [{"id": 1, "name": "waiter"}, {"id": 2, "name": "dirty_table"}]
+    (split_dir / ds.ANNOTATIONS).write_text(
+        json.dumps({"images": images, "annotations": anns, "categories": cats})
+    )
+
+
+def test_build_task_filters_classes_excludes_and_resplits_by_group(tmp_path: Path):
+    m = task_manifest(tmp_path)
+    src = m.raw_dir() / "b"
+    # 4 days x 2 frames; day1 frame "a" also has a Roboflow-augmented copy. Original splits are mixed.
+    write_named(
+        src / "train",
+        ["day1_a.rf.x1.jpg", "day1_a.rf.x2.jpg", "day2_a.rf.y.jpg", "day3_a.rf.z.jpg", "skip_1.rf.q.jpg"],
+        {"day1_a.rf.x1.jpg": [2], "day1_a.rf.x2.jpg": [2], "day2_a.rf.y.jpg": [1, 2], "skip_1.rf.q.jpg": [2]},
+    )
+    write_named(
+        src / "valid",
+        ["day1_b.rf.k.jpg", "day2_b.rf.l.jpg", "day4_a.rf.m.jpg", "day4_b.rf.n.jpg"],
+        {"day4_a.rf.m.jpg": [2]},
+    )
+    write_named(src / "test", ["day3_b.rf.p.jpg"], {"day3_b.rf.p.jpg": [2]})
+
+    report = ds.build_task(m, "table_dirty")
+    out = m.task_dir("table_dirty")
+    assert out == tmp_path / "table_dirty"
+    names = {}
+    for split in ds.SPLITS:
+        coco = json.loads((out / split / ds.ANNOTATIONS).read_text())
+        assert [c["name"] for c in coco["categories"]] == ["objects", "table_dirty"]
+        assert {a["category_id"] for a in coco["annotations"]} <= {1}
+        names[split] = {i["file_name"].split("__", 1)[1].split(".rf.")[0] for i in coco["images"]}
+    # Each day sits in exactly one split; the excluded file is gone; waiter boxes are not kept.
+    days = {s: {n.split("_")[0] for n in v} for s, v in names.items()}
+    assert sorted(d for v in days.values() for d in v) == ["day1", "day2", "day3", "day4"]
+    assert all(len(v) == 1 for s, v in days.items() if s != "train")
+    assert not any("skip" in n for v in names.values() for n in v)
+    assert report.excluded == 1
+    assert report.boxes == {"table_dirty": 5 if "day1" in days["train"] else 4}
+    assert sum(report.negatives.values()) == 4  # day1_b, day2_b, day3_a, day4_b
+    # The augmented copy appears twice only if day1 went to train.
+    assert report.duplicates == (0 if "day1" in days["train"] else 1)
+    assert report.images["train"] + report.images["valid"] + report.images["test"] == 9 - report.duplicates
+    assert "test groups" in (out / "REPORT.txt").read_text()
+
+
+def test_build_task_rejects_unknown_task(tmp_path: Path):
+    with pytest.raises(ValueError, match="unknown task"):
+        ds.build_task(task_manifest(tmp_path), "nope")
+
+
+def test_manifest_rejects_bad_task(tmp_path: Path):
+    path = tmp_path / "m.yaml"
+    source = "{name: a, workspace: w, project: p, license: x, url: u, classes: {c: guest}}"
+    path.write_text(f"classes: [guest]\nsources:\n  - {source}\ntasks:\n  t: {{classes: [staff]}}\n")
+    with pytest.raises(ValueError, match="unknown classes"):
+        ds.load_manifest(path)
+    path.write_text(
+        f"classes: [guest]\nsources:\n  - {source}\ntasks:\n"
+        "  t: {classes: [guest], valid_fraction: 0.6, test_fraction: 0.5}\n"
+    )
+    with pytest.raises(ValueError, match="must be < 1"):
+        ds.load_manifest(path)

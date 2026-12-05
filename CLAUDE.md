@@ -39,7 +39,7 @@ then README.md (Russian, user-facing docs) and THIRD_PARTY_LICENSES.md.
 
 ```powershell
 python tasks.py setup                                   # venv + deps + frontend; applies the workarounds above
-.venv\Scripts\python -m pytest -q                       # 66 tests, no camera/GPU/weights needed
+.venv\Scripts\python -m pytest -q                       # 69 tests, no camera/GPU/weights needed
 .venv\Scripts\python -m ruff check . ; .venv\Scripts\python -m ruff format .
 python tasks.py licenses                                # dependency license allowlist
 .venv\Scripts\python -m app.cli run --simulate          # full system without camera/model, http://127.0.0.1:8000
@@ -47,6 +47,7 @@ python tasks.py licenses                                # dependency license all
 .venv\Scripts\python -m app.cli simulate --staff 2 --compare          # guest filters on/off on the simulator
 .venv\Scripts\python -m app.cli export-model            # RF-DETR -> OpenVINO (data/models/)
 .venv\Scripts\python -m app.cli dataset download|merge  # public fine-tuning data (needs ROBOFLOW_API_KEY in .env)
+.venv\Scripts\python -m app.cli dataset build table_dirty  # one-task set: own classes, filtered, re-split by day
 cd frontend; npm run build                              # dashboard served by the backend at /
 ```
 
@@ -64,7 +65,7 @@ sources/ (file/webcam/rtsp, latest-frame reader) -> pipeline/worker.py (per came
   storage/ SQLite event log = source of truth; sessions.py rebuilds sessions from events + runs
   api/main.py FastAPI REST + WebSocket /ws + MJPEG + zone editor API; bot/ aiogram /status
   simulation/ simulator + simulated camera/detector (tests and demos without a model)
-  training/datasets.py Roboflow REST download + merge (configs/datasets.yaml)
+  training/datasets.py Roboflow REST download + merge + build_task (configs/datasets.yaml `tasks:`)
 frontend/  React + Vite + Tailwind: Live Monitor, Table Setup (react-konva zone editor), Analytics stub
 ```
 
@@ -80,6 +81,12 @@ Findings that matter:
   640), ~7–9 % are privacy-masked patches, some frames have another model's boxes burned in → guest/staff
   training on it is experimental at best. Two other datasets are disabled in configs/datasets.yaml (why is
   documented there).
+- SENUS = two labelling passes: `photo_*` frames (1465) have table_dirty boxes, `videos_*` frames (1053, one
+  cafe; the same images as the disabled restaurant-xdxm2 set) are labelled for people only, so they are excluded
+  from the table_dirty task. Roboflow's splits leak (one moment shot by several cameras lands in train and test)
+  and train holds Roboflow-augmented copies (`.rf.` suffix): `dataset build` re-splits by the day in the file name.
+  table_dirty set: 1035/209/203 images, 3233 boxes; loads in rfdetr's CocoDetection (checked locally).
+  The local venv has no `rfdetr[train]` (its compiled deps would hit Smart App Control): training runs in Colab only.
 - Fine-tuning replaces the detector head: a model trained only on `table_dirty` no longer detects
   people → would need a second model (COCO person + dirty-table) or mixed classes.
 - Guest filters and thresholds are validated on the simulator and a 15 s timelapse only, not on real
@@ -87,7 +94,8 @@ Findings that matter:
 
 ## Next steps (agreed direction, user decides order)
 
-1. Prepare and train a `table_dirty` model on SENUS in Colab (the user runs Colab), then wire a
+1. Train the `table_dirty` model in Colab (dataset + notebook ready: `TASK = "table_dirty"`; the user runs
+   Colab, Colab clones the public repo so changes must be pushed first), then wire a second detector +
    CleanlinessChecker (occupancy/cleanliness.py) → NEEDS_CLEANING.
 2. Client footage (real-time, 10–20+ min) → ground truth CSV → `app.cli evaluate`; full-body guest/staff
    labels (300–500 frames) for a proper staff class.

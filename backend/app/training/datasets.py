@@ -2,8 +2,15 @@
 
     python -m app.cli dataset download     # needs ROBOFLOW_API_KEY in .env (free account)
     python -m app.cli dataset merge        # -> data/datasets/merged/{train,valid,test}
+    python -m app.cli dataset build table_dirty   # one task -> data/datasets/table_dirty/
 
-The merged set uses the layout RF-DETR trains on (Roboflow COCO export):
+`merge` keeps every class and the sources' own splits. `build <task>` makes the set for
+one model (configs/datasets.yaml `tasks:`): only its classes, minus images whose file
+names match `exclude` (e.g. frames labelled for people only, where a missing box does not
+mean "absent"), re-split by group (e.g. shooting day) so near-identical frames never land
+in both train and test. Images left without boxes stay in as negatives.
+
+Every set uses the layout RF-DETR trains on (Roboflow COCO export):
 ``<split>/_annotations.coco.json`` with the images next to it. Source classes
 are mapped onto our classes by configs/datasets.yaml; unmapped ones are dropped
 and reported. ATTRIBUTION.md lists every source, as CC BY 4.0 requires.
@@ -58,16 +65,30 @@ class SourceDataset(BaseModel):
     classes: dict[str, str]  # source class name (case-insensitive) -> our class
 
 
+class TrainingTask(BaseModel):
+    """A training set for one model: a subset of our classes, filtered and re-split by group."""
+
+    classes: list[str] = Field(min_length=1)
+    exclude: list[str] = []  # regexes on source file names: images to leave out entirely
+    group_by: str | None = None  # regex on file names; group 1 (or the match) = group key
+    valid_fraction: float = Field(0.15, ge=0.0, lt=1.0)
+    test_fraction: float = Field(0.15, ge=0.0, lt=1.0)
+
+
 class DatasetManifest(BaseModel):
     classes: list[str]
     out_dir: Path = Path("data/datasets")
     sources: list[SourceDataset]
+    tasks: dict[str, TrainingTask] = {}
 
     def raw_dir(self) -> Path:
         return resolve_path(self.out_dir) / "raw"
 
     def merged_dir(self) -> Path:
         return resolve_path(self.out_dir) / "merged"
+
+    def task_dir(self, name: str) -> Path:
+        return resolve_path(self.out_dir) / name
 
 
 def load_manifest(path: Path | None = None) -> DatasetManifest:
@@ -77,6 +98,16 @@ def load_manifest(path: Path | None = None) -> DatasetManifest:
         unknown = set(source.classes.values()) - set(manifest.classes)
         if unknown:
             raise ValueError(f"{source.name}: maps onto unknown classes {sorted(unknown)}")
+    for name, task in manifest.tasks.items():
+        unknown = set(task.classes) - set(manifest.classes)
+        if unknown:
+            raise ValueError(f"task {name}: unknown classes {sorted(unknown)}")
+        if name in ("raw", "merged") or not re.fullmatch(r"[a-z0-9_-]+", name):
+            raise ValueError(f"task name {name!r} must be [a-z0-9_-]+ and not raw/merged")
+        if task.valid_fraction + task.test_fraction >= 1.0:
+            raise ValueError(f"task {name}: valid_fraction + test_fraction must be < 1")
+        for pattern in [*task.exclude, *([task.group_by] if task.group_by else [])]:
+            re.compile(pattern)
     return manifest
 
 
@@ -181,12 +212,20 @@ def download_source(source: SourceDataset, key: str, raw_dir: Path) -> Path:
 @dataclass
 class MergeReport:
     images: Counter[str] = field(default_factory=Counter)  # split -> images
+    negatives: Counter[str] = field(default_factory=Counter)  # split -> images without boxes
     boxes: Counter[str] = field(default_factory=Counter)  # our class -> boxes
     dropped: Counter[str] = field(default_factory=Counter)  # "source:class" -> boxes dropped
     per_source: Counter[str] = field(default_factory=Counter)  # source -> images
+    excluded: int = 0  # images left out by a task's `exclude` patterns
+    duplicates: int = 0  # augmented copies left out of valid/test by a task's re-split
+    groups: dict[str, list[str]] = field(default_factory=dict)  # split -> group keys (task re-split)
 
     def format(self) -> str:
         lines = ["images per split: " + ", ".join(f"{s} {self.images[s]}" for s in SPLITS)]
+        if self.negatives:
+            lines.append(
+                "images without boxes (negatives): " + ", ".join(f"{s} {self.negatives[s]}" for s in SPLITS)
+            )
         lines.append(
             "images per source: " + ", ".join(f"{k} {v}" for k, v in sorted(self.per_source.items()))
         )
@@ -195,7 +234,36 @@ class MergeReport:
             lines.append(
                 "dropped (unmapped classes): " + ", ".join(f"{k} {v}" for k, v in self.dropped.most_common())
             )
+        if self.excluded:
+            lines.append(f"excluded by file name: {self.excluded} images")
+        if self.duplicates:
+            lines.append(f"augmented copies kept out of valid/test: {self.duplicates} images")
+        for split, keys in self.groups.items():
+            lines.append(f"{split} groups ({len(keys)}): " + ", ".join(keys))
         return "\n".join(lines)
+
+
+@dataclass
+class _Box:
+    cls: str  # our class
+    bbox: list[float]  # COCO x, y, w, h
+    area: float
+    iscrowd: int
+
+
+@dataclass
+class _Image:
+    source: str
+    split: str
+    path: Path
+    width: int
+    height: int
+    boxes: list[_Box]
+
+    @property
+    def base(self) -> str:
+        """File name without Roboflow's ".rf.<hash>" suffix: augmented copies share it."""
+        return self.path.name.split(".rf.")[0]
 
 
 def _find_split_dirs(source_dir: Path) -> dict[str, Path]:
@@ -208,20 +276,9 @@ def _find_split_dirs(source_dir: Path) -> dict[str, Path]:
     return found
 
 
-def merge(manifest: DatasetManifest, raw_dir: Path | None = None, out_dir: Path | None = None) -> MergeReport:
-    raw_dir = raw_dir or manifest.raw_dir()
-    out_dir = out_dir or manifest.merged_dir()
-    if out_dir.exists():
-        shutil.rmtree(out_dir)
-    report = MergeReport()
-    our_ids = {name: i + 1 for i, name in enumerate(manifest.classes)}
-    categories = [{"id": 0, "name": ROOT_CATEGORY, "supercategory": "none"}] + [
-        {"id": i, "name": name, "supercategory": ROOT_CATEGORY} for name, i in our_ids.items()
-    ]
-    merged = {s: {"images": [], "annotations": [], "categories": categories} for s in SPLITS}
-    next_image = dict.fromkeys(SPLITS, 0)
-    next_ann = dict.fromkeys(SPLITS, 0)
-
+def _collect(manifest: DatasetManifest, raw_dir: Path, report: MergeReport) -> list[_Image]:
+    """Every downloaded image with its boxes mapped onto our classes (unmapped boxes are reported)."""
+    images: list[_Image] = []
     for source in manifest.sources:
         source_dir = raw_dir / source.name
         if not source_dir.exists():
@@ -231,29 +288,14 @@ def merge(manifest: DatasetManifest, raw_dir: Path | None = None, out_dir: Path 
         for split, split_dir in _find_split_dirs(source_dir).items():
             data = json.loads((split_dir / ANNOTATIONS).read_text(encoding="utf-8"))
             cat_names = {c["id"]: str(c["name"]) for c in data.get("categories", [])}
-            target_dir = out_dir / split
-            target_dir.mkdir(parents=True, exist_ok=True)
-            image_ids: dict[int, int] = {}
+            by_id: dict[int, _Image] = {}
             for image in data.get("images", []):
-                src_file = split_dir / Path(image["file_name"]).name
-                if not src_file.is_file():
-                    continue
-                new_name = f"{source.name}__{src_file.name}"
-                shutil.copy2(src_file, target_dir / new_name)
-                image_ids[image["id"]] = next_image[split]
-                merged[split]["images"].append(
-                    {
-                        "id": next_image[split],
-                        "file_name": new_name,
-                        "width": image["width"],
-                        "height": image["height"],
-                    }
-                )
-                next_image[split] += 1
-                report.images[split] += 1
-                report.per_source[source.name] += 1
+                path = split_dir / Path(image["file_name"]).name
+                if path.is_file():
+                    by_id[image["id"]] = _Image(source.name, split, path, image["width"], image["height"], [])
             for ann in data.get("annotations", []):
-                if ann.get("image_id") not in image_ids:
+                target = by_id.get(ann.get("image_id"))
+                if target is None:
                     continue
                 name = cat_names.get(ann.get("category_id"), "?")
                 ours = mapping.get(name.lower())
@@ -261,25 +303,132 @@ def merge(manifest: DatasetManifest, raw_dir: Path | None = None, out_dir: Path 
                     report.dropped[f"{source.name}:{name}"] += 1
                     continue
                 x, y, w, h = ann["bbox"]
-                merged[split]["annotations"].append(
-                    {
-                        "id": next_ann[split],
-                        "image_id": image_ids[ann["image_id"]],
-                        "category_id": our_ids[ours],
-                        "bbox": [x, y, w, h],
-                        "area": ann.get("area", w * h),
-                        "iscrowd": ann.get("iscrowd", 0),
-                    }
-                )
-                next_ann[split] += 1
-                report.boxes[ours] += 1
+                target.boxes.append(_Box(ours, [x, y, w, h], ann.get("area", w * h), ann.get("iscrowd", 0)))
+            images.extend(by_id.values())
+    return images
 
+
+def _write(
+    images: list[_Image], classes: list[str], manifest: DatasetManifest, out_dir: Path, report: MergeReport
+) -> None:
+    """Write the RF-DETR layout: <split>/_annotations.coco.json with the images next to it."""
+    if out_dir.exists():
+        shutil.rmtree(out_dir)
+    our_ids = {name: i + 1 for i, name in enumerate(classes)}
+    categories = [{"id": 0, "name": ROOT_CATEGORY, "supercategory": "none"}] + [
+        {"id": i, "name": name, "supercategory": ROOT_CATEGORY} for name, i in our_ids.items()
+    ]
+    merged = {s: {"images": [], "annotations": [], "categories": categories} for s in SPLITS}
+    for image in images:
+        coco = merged[image.split]
+        target_dir = out_dir / image.split
+        target_dir.mkdir(parents=True, exist_ok=True)
+        new_name = f"{image.source}__{image.path.name}"
+        shutil.copy2(image.path, target_dir / new_name)
+        image_id = len(coco["images"])
+        coco["images"].append(
+            {"id": image_id, "file_name": new_name, "width": image.width, "height": image.height}
+        )
+        report.images[image.split] += 1
+        report.per_source[image.source] += 1
+        if not image.boxes:
+            report.negatives[image.split] += 1
+        for box in image.boxes:
+            coco["annotations"].append(
+                {
+                    "id": len(coco["annotations"]),
+                    "image_id": image_id,
+                    "category_id": our_ids[box.cls],
+                    "bbox": box.bbox,
+                    "area": box.area,
+                    "iscrowd": box.iscrowd,
+                }
+            )
+            report.boxes[box.cls] += 1
     for split in SPLITS:
         if merged[split]["images"]:
             (out_dir / split / ANNOTATIONS).write_text(json.dumps(merged[split]), encoding="utf-8")
     out_dir.mkdir(parents=True, exist_ok=True)
     write_attribution(manifest, out_dir)
     (out_dir / "REPORT.txt").write_text(report.format() + "\n", encoding="utf-8")
+
+
+def merge(manifest: DatasetManifest, raw_dir: Path | None = None, out_dir: Path | None = None) -> MergeReport:
+    """All sources, all our classes, the sources' own train/valid/test splits."""
+    report = MergeReport()
+    images = _collect(manifest, raw_dir or manifest.raw_dir(), report)
+    _write(images, manifest.classes, manifest, out_dir or manifest.merged_dir(), report)
+    return report
+
+
+# ---------------------------------------------------------------------------- tasks
+
+
+def _group_key(image: _Image, pattern: re.Pattern[str] | None) -> str:
+    match = pattern.search(image.path.name) if pattern else None
+    if match is None:
+        return f"{image.source}:{image.base}"
+    return f"{image.source}:{match.group(1) if match.groups() else match.group(0)}"
+
+
+def _resplit(images: list[_Image], task: TrainingTask, report: MergeReport) -> list[_Image]:
+    """New train/valid/test split by groups, so near-identical frames never straddle two splits.
+
+    Groups go largest first to the split furthest below its target share (deterministic).
+    Augmented copies (same base name) are kept in train only: valid/test get one image per base.
+    """
+    pattern = re.compile(task.group_by) if task.group_by else None
+    groups: dict[str, list[_Image]] = {}
+    for image in images:
+        groups.setdefault(_group_key(image, pattern), []).append(image)
+
+    def unique(members: list[_Image]) -> int:
+        return len({m.base for m in members})
+
+    total = sum(unique(m) for m in groups.values())
+    share = {"test": task.test_fraction, "valid": task.valid_fraction}
+    share["train"] = 1.0 - share["test"] - share["valid"]
+    filled = dict.fromkeys(SPLITS, 0)
+    assigned: dict[str, list[str]] = {s: [] for s in SPLITS}
+    for key in sorted(groups, key=lambda k: (-unique(groups[k]), k)):
+        split = max(SPLITS, key=lambda s: share[s] * total - filled[s])
+        filled[split] += unique(groups[key])
+        assigned[split].append(key)
+
+    out: list[_Image] = []
+    for split, keys in assigned.items():
+        for key in keys:
+            seen: set[str] = set()
+            for image in groups[key]:
+                if split != "train" and image.base in seen:
+                    report.duplicates += 1
+                    continue
+                seen.add(image.base)
+                image.split = split
+                out.append(image)
+    report.groups = {s: sorted(k.split(":", 1)[1] for k in assigned[s]) for s in SPLITS if s != "train"}
+    return out
+
+
+def build_task(
+    manifest: DatasetManifest, name: str, raw_dir: Path | None = None, out_dir: Path | None = None
+) -> MergeReport:
+    """A training set for one task (configs/datasets.yaml `tasks:`): its classes only, re-split by group."""
+    if name not in manifest.tasks:
+        raise ValueError(f"unknown task {name!r}; configs/datasets.yaml has: {sorted(manifest.tasks)}")
+    task = manifest.tasks[name]
+    report = MergeReport()
+    exclude = [re.compile(p) for p in task.exclude]
+    keep = set(task.classes)
+    images = []
+    for image in _collect(manifest, raw_dir or manifest.raw_dir(), report):
+        if any(p.search(image.path.name) for p in exclude):
+            report.excluded += 1
+            continue
+        image.boxes = [b for b in image.boxes if b.cls in keep]
+        images.append(image)
+    images = _resplit(images, task, report)
+    _write(images, task.classes, manifest, out_dir or manifest.task_dir(name), report)
     return report
 
 

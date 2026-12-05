@@ -9,6 +9,7 @@ tocc evaluate --truth gt.csv --camera-id cam1
 tocc extract-frames --video data/videos/test.mp4 --out data/frames --every 2
 tocc export-model                     export RF-DETR to OpenVINO (fast on Intel CPUs/iGPUs)
 tocc dataset download | merge          public fine-tuning data (configs/datasets.yaml)
+tocc dataset build table_dirty         training set for one task (configs/datasets.yaml tasks:)
 tocc db init
 """
 
@@ -212,7 +213,7 @@ def cmd_export_model(args: argparse.Namespace, settings: Settings) -> int:
 
 
 def cmd_dataset(args: argparse.Namespace, settings: Settings) -> int:
-    from app.training.datasets import api_key, download_source, load_manifest, merge
+    from app.training.datasets import api_key, build_task, download_source, load_manifest, merge
 
     manifest = load_manifest(Path(args.manifest) if args.manifest else None)
     sources = [s for s in manifest.sources if (s.name in args.only if args.only else s.enabled)]
@@ -221,7 +222,15 @@ def cmd_dataset(args: argparse.Namespace, settings: Settings) -> int:
         for source in sources:
             path = download_source(source, key, manifest.raw_dir())
             print(f"{source.name}: {path}")
-        print("Next: python -m app.cli dataset merge")
+        print("Next: python -m app.cli dataset merge  (or: dataset build <task>)")
+        return 0
+    if args.action == "build":
+        if not args.task:
+            print(f"Name a task: {', '.join(sorted(manifest.tasks)) or '(none in the manifest)'}")
+            return 2
+        report = build_task(manifest.model_copy(update={"sources": sources}), args.task)
+        print(report.format())
+        print(f"Dataset: {manifest.task_dir(args.task)}  (see ATTRIBUTION.md and REPORT.txt there)")
         return 0
     report = merge(manifest.model_copy(update={"sources": sources}))
     print(report.format())
@@ -295,8 +304,9 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--out", help="output folder (default: data/models/rfdetr-<size>-<format>)")
     p.set_defaults(func=cmd_export_model)
 
-    p = sub.add_parser("dataset", help="download / merge public fine-tuning datasets")
-    p.add_argument("action", choices=["download", "merge"])
+    p = sub.add_parser("dataset", help="download / merge / build public fine-tuning datasets")
+    p.add_argument("action", choices=["download", "merge", "build"])
+    p.add_argument("task", nargs="?", help="build: task name from the manifest's tasks: (e.g. table_dirty)")
     p.add_argument("--manifest", help="default: configs/datasets.yaml")
     p.add_argument("--only", nargs="+", help="source names to process (default: all)")
     p.set_defaults(func=cmd_dataset)

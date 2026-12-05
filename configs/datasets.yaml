@@ -54,3 +54,20 @@ sources:
       guest: guest
       staff: staff
       waiter: staff
+
+# Training sets for single models: `python -m app.cli dataset build <task>` -> data/datasets/<task>/.
+# Only the task's classes are kept; images left without boxes stay in as negatives.
+tasks:
+  table_dirty:
+    classes: [table_dirty]
+    # SENUS `videos_*` frames (1053, from one cafe) are labelled for people only: their tables carry
+    # dishes but no table_dirty box, so they would teach "dishes = clean". The `photo_*` frames are
+    # labelled for tables too (1326 of 1465 have a dirty table; the rest are real negatives).
+    exclude: ['^videos_']
+    # Split by the day in the file name (photo_<n>_<YYYY-MM-DD>_<time>; an export date, within a day
+    # of the on-screen timestamp). One moment is shot by several cameras,
+    # and Roboflow spread those frames over train/valid/test, which inflates the test metrics.
+    # Cameras still repeat across days, so the test score is an upper bound for a new cafe.
+    group_by: 'photo_\d+_(\d{4}-\d\d-\d\d)'
+    valid_fraction: 0.15
+    test_fraction: 0.15
