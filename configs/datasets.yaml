@@ -1,0 +1,50 @@
+# Public datasets for fine-tuning the detector (python -m app.cli dataset download / merge).
+# Only datasets whose license allows commercial use. CC BY 4.0 requires attribution:
+# `dataset merge` writes ATTRIBUTION.md next to the merged data.
+#
+# Licenses and sizes were checked by hand on the Roboflow Universe pages on 2026-12-06.
+# Re-check before shipping a model trained on them.
+
+# Classes of OUR model. Source classes are mapped onto these; anything unmapped is dropped
+# (the merge report lists what was dropped, so the mapping can be extended).
+classes: [guest, staff, table_dirty]
+
+out_dir: data/datasets
+
+sources:
+  - name: senus
+    workspace: b-harald
+    project: senus
+    version: null              # null = latest version
+    license: CC BY 4.0
+    url: https://universe.roboflow.com/b-harald/senus
+    note: 2520 images, ceiling-mounted cameras
+    classes:                   # source class (case-insensitive) -> our class
+      customer: guest
+      staff: staff
+      dirty_table_no_people: table_dirty
+      dirty_table_with_people: table_dirty
+
+  - name: restaurant-staff-customer
+    workspace: test-mlher
+    project: restaurant-xdxm2
+    version: null
+    license: CC BY 4.0
+    url: https://universe.roboflow.com/test-mlher/restaurant-xdxm2
+    note: 1053 images, ceiling-mounted cameras
+    classes:
+      customer: guest
+      staff: staff
+
+  - name: restaurant-surveillance
+    workspace: restsurv
+    project: restaurant-surveillance
+    version: null
+    license: CC BY 4.0
+    url: https://universe.roboflow.com/restsurv/restaurant-surveillance
+    note: 101 images, mostly ceiling-mounted cameras; class names to confirm after download
+    classes:
+      customer: guest
+      guest: guest
+      staff: staff
+      waiter: staff

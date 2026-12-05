@@ -34,7 +34,7 @@ def export_model(
     import rfdetr
 
     model_cls = {"nano": rfdetr.RFDETRNano, "small": rfdetr.RFDETRSmall, "medium": rfdetr.RFDETRMedium}
-    name = f"rfdetr-{cfg.model_size}"
+    name = cfg.model_name()
     if output_dir is None:
         output_dir = (
             cfg.openvino_model_path().parent
@@ -46,7 +46,10 @@ def export_model(
     if cfg.resolution:
         kwargs["resolution"] = cfg.resolution
     log.info("Exporting %s to %s in %s", name, fmt, output_dir)
-    model = model_cls[cfg.model_size](**kwargs)
-    path = Path(model.export(output_dir=str(output_dir), format=fmt, verbose=False))
+    if cfg.checkpoint is not None:
+        model = rfdetr.RFDETR.from_checkpoint(resolve_path(cfg.checkpoint), device="cpu")
+    else:
+        model = model_cls[cfg.model_size](**kwargs)
+    path = Path(model.export(output_dir=str(output_dir), format=fmt, verbose=False, output_name=name))
     log.info("Exported %s", path)
     return path

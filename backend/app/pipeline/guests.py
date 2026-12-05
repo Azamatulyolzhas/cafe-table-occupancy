@@ -51,11 +51,18 @@ class GuestSelector:
             self.staff_classifier = NoStaffClassifier()
 
     def select(
-        self, people: sv.Detections, zones: CameraZones, now: float, frame: Frame | None = None
+        self,
+        people: sv.Detections,
+        zones: CameraZones,
+        now: float,
+        frame: Frame | None = None,
+        model_staff: np.ndarray | None = None,
     ) -> GuestSelection:
         table_index = assign_to_tables(people.xyxy, zones, self.anchor)
         eligible = np.ones(len(people), dtype=bool)
         for person_filter in self.filters:
             eligible &= person_filter.keep(people, table_index, zones, now, frame)
         staff = self.staff_classifier.is_staff(people, table_index, zones, now, frame)
+        if model_staff is not None:
+            staff = staff | model_staff  # a fine-tuned model that outputs a `staff` class
         return GuestSelection(table_index, eligible, staff)

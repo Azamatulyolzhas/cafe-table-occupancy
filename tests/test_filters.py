@@ -118,3 +118,10 @@ def test_filters_cut_false_occupancy_from_waiters_on_the_simulator():
     assert filtered.false_occupied < raw.false_occupied / 3
     assert filtered.missed_occupied / filtered.samples < 0.01  # without losing real guests
     assert filtered.agreement > 0.95
+
+
+def test_model_staff_class_marks_staff_without_roaming():
+    selector = GuestSelector(CFG, "bottom_center")
+    people = dets(person(1, 100, 150), person(2, 120, 150))
+    sel = selector.select(people, ZONES, 0, model_staff=np.array([False, True]))
+    assert sel.staff.tolist() == [False, True]

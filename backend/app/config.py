@@ -82,20 +82,27 @@ class DetectionSettings(BaseModel):
     model_size: ModelSize = "nano"
     # rfdetr: auto | cpu | cuda | mps.  openvino: auto | cpu | gpu | npu (gpu = Intel integrated graphics).
     device: str = "auto"
-    # openvino only: exported .xml; None = data/models/rfdetr-<size>-openvino/rfdetr-<size>.xml
+    # Fine-tuned weights (.pth from notebooks/finetune_colab.ipynb); None = COCO weights of model_size.
+    checkpoint: Path | None = None
+    # openvino only: exported .xml; None = data/models/<model_name>-openvino/<model_name>.xml
     model_path: Path | None = None
     resolution: int = Field(0, ge=0)
     cpu_threads: int = Field(0, ge=0)  # torch threads on CPU; 0 = library default (often too many)
     confidence: float = Field(0.4, gt=0, le=1)
     nms_iou: float = Field(0.7, gt=0, le=1)
-    person_classes: list[str] = ["person"]
+    person_classes: list[str] = ["person"]  # fine-tuned model: [guest, staff]
+    staff_classes: list[str] = ["staff"]  # detections of these classes are staff (if the model has them)
     item_classes: list[str] = ["cup", "bowl", "bottle", "wine glass", "fork", "knife", "spoon"]
     belonging_classes: list[str] = ["laptop", "handbag", "backpack", "cell phone"]
+
+    def model_name(self) -> str:
+        """rfdetr-<size> for COCO weights, the checkpoint's file name for fine-tuned ones."""
+        return Path(self.checkpoint).stem if self.checkpoint else f"rfdetr-{self.model_size}"
 
     def openvino_model_path(self) -> Path:
         if self.model_path is not None:
             return resolve_path(self.model_path)
-        name = f"rfdetr-{self.model_size}"
+        name = self.model_name()
         return resolve_path(Path("data/models") / f"{name}-openvino" / f"{name}.xml")
 
 

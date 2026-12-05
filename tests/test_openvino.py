@@ -43,3 +43,11 @@ def test_detects_people_on_cpu():
     detections = detector.detect(image)
     people = [c for c in detections.class_id if detector.class_names[int(c)] == "person"]
     assert len(people) >= 2  # two guests at the middle table in this frame
+
+
+def test_fine_tuned_checkpoint_names_its_export():
+    cfg = DetectionSettings(checkpoint=Path("data/models/rfdetr-nano-cafe.pth"))
+    assert cfg.model_name() == "rfdetr-nano-cafe"
+    expected = ROOT_DIR / "data" / "models" / "rfdetr-nano-cafe-openvino" / "rfdetr-nano-cafe.xml"
+    assert cfg.openvino_model_path() == expected
+    assert DetectionSettings().model_name() == "rfdetr-nano"

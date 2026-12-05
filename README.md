@@ -106,6 +106,33 @@ tocc run --source rtsp://127.0.0.1:8554/cam1
 Точность на таймлапсе мерить бессмысленно: секунда видео — это минуты жизни зала, люди смазаны.
 Для оценки нужна запись с камеры клиента в реальном времени.
 
+## Дообучение модели (гость / персонал / грязный стол)
+
+Готовая модель RF-DETR обучена на COCO и знает «человека», но не «официанта». Её можно дообучить
+(fine-tuning, не с нуля) на публичных датасетах с камер в ресторанах. Список, лицензии и перевод
+классов лежат в [configs/datasets.yaml](configs/datasets.yaml): сейчас там около 3 700 картинок
+с потолочных камер под CC BY 4.0.
+
+1. Бесплатный аккаунт на roboflow.com → Settings → API Keys → в `.env` строка `ROBOFLOW_API_KEY=...`.
+2. Скачать и объединить (локально или в Colab):
+   ```powershell
+   .venv\Scripts\python -m app.cli dataset download
+   .venv\Scripts\python -m app.cli dataset merge   # -> data/datasets/merged + ATTRIBUTION.md, REPORT.txt
+   ```
+3. Обучить в Google Colab на бесплатной видеокарте: [notebooks/finetune_colab.ipynb](notebooks/finetune_colab.ipynb)
+   (на CPU без NVIDIA обучение заняло бы дни).
+4. Положить полученный `rfdetr-nano-cafe.pth` в `data/models/` и в конфиге задать:
+   ```yaml
+   detection:
+     checkpoint: data/models/rfdetr-nano-cafe.pth
+     person_classes: [guest, staff]
+     staff_classes: [staff]        # модель сама отмечает персонал
+   ```
+   Для скорости: `python -m app.cli export-model`, затем `backend: openvino`.
+
+CC BY 4.0 требует указывать авторов: `dataset merge` пишет `ATTRIBUTION.md`. Его нужно хранить вместе
+с моделью и упоминать в документации продукта.
+
 ## Как это устроено
 
 ```

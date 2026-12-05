@@ -14,7 +14,7 @@ from collections.abc import Mapping
 import numpy as np
 import supervision as sv
 
-from app.config import DetectionSettings
+from app.config import DetectionSettings, resolve_path
 
 log = logging.getLogger(__name__)
 
@@ -48,8 +48,13 @@ class RfDetrDetector:
         kwargs: dict[str, object] = {"device": self._device}
         if cfg.resolution:
             kwargs["resolution"] = cfg.resolution
-        log.info("Loading RF-DETR %s on %s (weights download on first use)", cfg.model_size, self._device)
-        self._model = model_cls[cfg.model_size](**kwargs)
+        if cfg.checkpoint is not None:
+            path = resolve_path(cfg.checkpoint)
+            log.info("Loading fine-tuned RF-DETR %s on %s", path, self._device)
+            self._model = rfdetr.RFDETR.from_checkpoint(path, device=self._device)
+        else:
+            log.info("Loading RF-DETR %s on %s (weights download on first use)", cfg.model_size, self._device)
+            self._model = model_cls[cfg.model_size](**kwargs)
         # COCO weights use sparse COCO category ids (person = 1); fine-tuned models use 0..N-1.
         # rfdetr's own mapping handles both, so a custom model needs no code change here.
         self._names: dict[int, str] = dict(prediction_labels(self._model).class_id_to_name)

@@ -34,7 +34,9 @@ detection:
   cpu_threads: 0              # torch threads on CPU; 0 = default. 4 was fastest on an i5-13420H
   confidence: 0.4
   nms_iou: 0.7
-  person_classes: [person]
+  checkpoint: null            # fine-tuned .pth (notebooks/finetune_colab.ipynb); null = COCO weights
+  person_classes: [person]    # fine-tuned model: [guest, staff]
+  staff_classes: [staff]      # model classes that are staff
   item_classes: [cup, bowl, bottle, wine glass, fork, knife, spoon]
   belonging_classes: [laptop, handbag, backpack, cell phone]
 

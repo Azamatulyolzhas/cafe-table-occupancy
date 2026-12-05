@@ -97,6 +97,7 @@ def task_setup(args: argparse.Namespace) -> int:
     code = code or _run([VENV_PY, "-m", "pip", "install", "-e", ".[dev]"])
     if code == 0:
         _drop_blocked_kernels()
+        _use_pure_python_sqlalchemy_if_blocked()
     if code == 0 and not args.no_frontend and (FRONTEND / "package.json").exists():
         code = _run([_npm(), "install"], cwd=FRONTEND)
     return code
@@ -112,6 +113,31 @@ def _drop_blocked_kernels() -> None:
     if probe.returncode != 0 and "DLL load failed" in probe.stderr:
         print("`kernels` is blocked by Windows application control; removing it (not needed on CPU).")
         _run([VENV_PY, "-m", "pip", "uninstall", "-y", "kernels"])
+
+
+def _use_pure_python_sqlalchemy_if_blocked() -> None:
+    """SQLAlchemy ships every compiled (Cython) module also as plain Python. If Windows application
+    control blocks the compiled .pyd files, delete them so the pure-Python twins are used."""
+    probe = subprocess.run([str(VENV_PY), "-c", "import sqlalchemy.orm"], capture_output=True, text=True)
+    if probe.returncode == 0 or "DLL load failed" not in probe.stderr:
+        return
+    site = subprocess.run(
+        [str(VENV_PY), "-c", "import sysconfig; print(sysconfig.get_paths()['purelib'])"],
+        capture_output=True,
+        text=True,
+        check=True,
+    ).stdout.strip()
+    compiled = [
+        p
+        for p in (Path(site) / "sqlalchemy").rglob("*.pyd")
+        if p.with_name(p.name.split(".")[0] + ".py").exists()
+    ]
+    print(
+        "SQLAlchemy extensions are blocked by Windows application control; "
+        f"using pure Python ({len(compiled)} files)."
+    )
+    for path in compiled:
+        path.unlink()
 
 
 def task_run(args: argparse.Namespace, extra: list[str]) -> int:

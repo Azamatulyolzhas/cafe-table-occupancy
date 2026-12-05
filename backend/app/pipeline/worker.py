@@ -262,7 +262,11 @@ class CameraWorker:
 
         changes: list[StatusChange] = []
         if zones is not None and zones.tables:
-            selection = self._guests.select(people, zones, now, frame)
+            staff_ids = [cid for cid, n in names.items() if n in set(cfg.staff_classes)]
+            model_staff = (
+                np.isin(people.class_id, staff_ids) if staff_ids and people.class_id is not None else None
+            )
+            selection = self._guests.select(people, zones, now, frame, model_staff)
             observations = build_observations(
                 people,
                 zones,
