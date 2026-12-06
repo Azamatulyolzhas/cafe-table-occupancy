@@ -32,8 +32,9 @@ occupancy:
   enter_seconds: 10         # = 2 s of video: a waiter's stop or a blurred passer-by lasts ~1 s here
 
 # NEEDS_CLEANING from the table_dirty model (weights are not in git: notebooks/finetune_colab.ipynb,
-# then `python -m app.cli export-model --cleanliness`). Uncomment to try it on the demo:
-# cleanliness:
-#   enabled: true
-#   backend: openvino
-#   device: gpu
+# then `python -m app.cli export-model --cleanliness`). Without the exported model the run stops
+# with a hint; set `enabled: false` to run the demo without it.
+cleanliness:
+  enabled: true
+  backend: openvino
+  device: gpu
