@@ -109,7 +109,9 @@ Findings that matter:
    loads with RFDETR.from_checkpoint, 384 px.
 2. Client footage (real-time, 10–20+ min) → ground truth CSV → `app.cli evaluate`; full-body guest/staff
    labels (300–500 frames) for a proper staff class.
-3. GitHub Actions CI (tests + ruff on push).
+3. DONE (2026-12-07): GitHub Actions CI (.github/workflows/ci.yml) on push/PR: ruff check + format,
+   pytest, `tasks.py licenses` (CPU-only torch; setuptools upgraded: the venv's bundled one has no
+   license metadata), dashboard `npm ci && npm run build`. ~1.5 min.
 4. Alerts (service wait, uncleaned table, camera offline) + Telegram delivery; analytics metrics.
 5. Pilot hardening: API auth (none yet), autostart on the mini-PC, Docker build check, Alembic.
 
