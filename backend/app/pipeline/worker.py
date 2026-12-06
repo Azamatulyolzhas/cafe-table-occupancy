@@ -33,6 +33,7 @@ from app.occupancy.clock import Clock, make_clock
 from app.occupancy.engine import OccupancyStrategy, TimerOccupancyEngine
 from app.occupancy.filters import StaffClassifier
 from app.occupancy.models import StatusChange, TableState
+from app.pipeline.cleanliness import CleanlinessMonitor
 from app.pipeline.guests import GuestSelector
 from app.pipeline.observe import build_observations, select_classes
 from app.sources.base import VideoSource
@@ -101,6 +102,7 @@ class CameraWorker:
         strategy: OccupancyStrategy | None = None,
         clock: Clock | None = None,
         staff_classifier: StaffClassifier | None = None,
+        cleanliness: CleanlinessMonitor | None = None,
     ) -> None:
         self.camera_id = camera_id
         self.source = source
@@ -112,6 +114,7 @@ class CameraWorker:
         self.strategy = strategy or TimerOccupancyEngine(camera_id, settings.occupancy)
         self.clock = clock or make_clock(settings.occupancy.clock, settings.occupancy.time_scale)
         self._staff_override = staff_classifier  # None = from settings.filters
+        self.cleanliness = cleanliness  # None = no cleanliness model (cleanliness.enabled: false)
 
         self._lock = threading.RLock()
         self._stop = threading.Event()
@@ -278,6 +281,8 @@ class CameraWorker:
                 eligible=selection.eligible,
                 table_index=selection.table_index,
             )
+            if self.cleanliness is not None:
+                observations = self.cleanliness.observe(frame, zones, observations, now)
             with self._lock:
                 changes = self.strategy.update(observations, now)
         with self._lock:
@@ -312,6 +317,8 @@ class CameraWorker:
         self._offline = True
         now = self._current_scene_time()
         log.warning("%s: no frames for %.0f s, marking tables UNKNOWN", self.camera_id, time.time() - last)
+        if self.cleanliness is not None:
+            self.cleanliness.reset()
         with self._lock:
             changes = self.strategy.pause(now)
             self._results = Results(self._results.zones, self.strategy.snapshot(), sv.Detections.empty(), now)

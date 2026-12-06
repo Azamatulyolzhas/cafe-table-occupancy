@@ -8,6 +8,7 @@ tocc simulate --duration 1800         occupancy logic on simulated detections (f
 tocc evaluate --truth gt.csv --camera-id cam1
 tocc extract-frames --video data/videos/test.mp4 --out data/frames --every 2
 tocc export-model                     export RF-DETR to OpenVINO (fast on Intel CPUs/iGPUs)
+tocc export-model --cleanliness       the same for the table_dirty model
 tocc dataset download | merge          public fine-tuning data (configs/datasets.yaml)
 tocc dataset build table_dirty         training set for one task (configs/datasets.yaml tasks:)
 tocc db init
@@ -203,12 +204,15 @@ def cmd_export_model(args: argparse.Namespace, settings: Settings) -> int:
     from app.detection.export import export_model
 
     cfg = settings.detection
-    if args.size:
+    section = "detection"
+    if args.cleanliness:
+        cfg, section = settings.cleanliness.detection_settings(cfg), "cleanliness"
+    elif args.size:
         cfg = cfg.model_copy(update={"model_size": args.size})
     path = export_model(cfg, args.format, Path(args.out) if args.out else None)
     print(f"Exported: {path}")
     if args.format == "openvino":
-        print("Use it: set detection.backend: openvino (and device: gpu for Intel graphics) in the config")
+        print(f"Use it: set {section}.backend: openvino (and device: gpu for Intel graphics) in the config")
     return 0
 
 
@@ -301,6 +305,9 @@ def build_parser() -> argparse.ArgumentParser:
     p = sub.add_parser("export-model", help="export the detector (OpenVINO / ONNX)")
     p.add_argument("--format", choices=["openvino", "onnx"], default="openvino")
     p.add_argument("--size", choices=["nano", "small", "medium"], help="default: detection.model_size")
+    p.add_argument(
+        "--cleanliness", action="store_true", help="export the cleanliness model (cleanliness.checkpoint)"
+    )
     p.add_argument("--out", help="output folder (default: data/models/rfdetr-<size>-<format>)")
     p.set_defaults(func=cmd_export_model)
 

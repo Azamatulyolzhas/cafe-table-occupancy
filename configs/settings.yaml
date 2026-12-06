@@ -68,11 +68,22 @@ occupancy:
   count_decrease_delay: 10.0
   count_empty_delay: 10.0
   count_history_size: 10
-  after_leave_status: free    # free | needs_cleaning (needs_cleaning requires CleanlinessChecker, TODO)
+  after_leave_status: free    # free | needs_cleaning: after guests leave, when the cleanliness model has no verdict
   clean_confirm_seconds: 8.0
   item_min: 2
   clock: wall                 # wall (live stream) | video (video timestamps, reproducible)
   time_scale: 1.0             # 1 s of video = time_scale s of real time (timelapses)
+
+cleanliness:                  # NEEDS_CLEANING from a second model trained on table_dirty (scene seconds)
+  enabled: false              # needs the weights: notebooks/finetune_colab.ipynb, TASK = table_dirty
+  backend: rfdetr             # rfdetr | openvino (python -m app.cli export-model --cleanliness first)
+  checkpoint: data/models/rfdetr-nano-table_dirty.pth
+  model_path: null            # openvino: .xml; null = data/models/rfdetr-nano-table_dirty-openvino/...
+  device: auto
+  confidence: 0.5             # tune on the client's footage
+  dirty_classes: [table_dirty]
+  check_interval_seconds: 5.0 # only tables without guests are checked
+  confirm_checks: 3           # equal answers in a row to switch dirty <-> clean
 
 filters:                      # who counts as a guest (scene seconds)
   settled_enabled: true       # must stand/sit still in a table zone: passers-by never count

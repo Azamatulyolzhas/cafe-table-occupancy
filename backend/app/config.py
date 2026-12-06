@@ -106,6 +106,37 @@ class DetectionSettings(BaseModel):
         return resolve_path(Path("data/models") / f"{name}-openvino" / f"{name}.xml")
 
 
+class CleanlinessSettings(BaseModel):
+    """NEEDS_CLEANING from a second detector trained on `table_dirty` (pipeline/cleanliness.py).
+
+    Times are scene seconds. The model is asked only about tables without guests.
+    """
+
+    enabled: bool = False
+    backend: Literal["rfdetr", "openvino"] = "rfdetr"
+    checkpoint: Path = Path("data/models/rfdetr-nano-table_dirty.pth")
+    # openvino only: exported .xml; None = data/models/<checkpoint name>-openvino/<checkpoint name>.xml
+    model_path: Path | None = None
+    device: str = "auto"
+    confidence: float = Field(0.5, gt=0, le=1)
+    dirty_classes: list[str] = ["table_dirty"]
+    check_interval_seconds: float = Field(5.0, gt=0)  # between checks of one empty table
+    confirm_checks: int = Field(3, ge=1)  # equal answers in a row to change the verdict
+
+    def detection_settings(self, base: DetectionSettings) -> DetectionSettings:
+        """Settings for the second detector: this model, its own backend and threshold."""
+        return base.model_copy(
+            update={
+                "backend": self.backend,
+                "checkpoint": self.checkpoint,
+                "model_path": self.model_path,
+                "device": self.device,
+                "confidence": self.confidence,
+                "resolution": 0,  # the checkpoint knows its resolution
+            }
+        )
+
+
 class TrackingSettings(BaseModel):
     activation_threshold: float = Field(0.4, gt=0, le=1)
     high_conf_threshold: float = Field(0.5, gt=0, le=1)
@@ -137,6 +168,7 @@ class OccupancySettings(BaseModel):
     count_decrease_delay: float = Field(10.0, ge=0)
     count_empty_delay: float = Field(10.0, ge=0)
     count_history_size: int = Field(10, ge=1)
+    # Status after guests leave when the cleanliness model has no verdict (or is off).
     after_leave_status: Literal["free", "needs_cleaning"] = "free"
     clean_confirm_seconds: float = Field(8.0, ge=0)
     item_min: int = Field(2, ge=1)
@@ -220,6 +252,7 @@ class Settings(BaseSettings):
     zones: ZoneSettings = ZoneSettings()
     occupancy: OccupancySettings = OccupancySettings()
     filters: FilterSettings = FilterSettings()
+    cleanliness: CleanlinessSettings = CleanlinessSettings()
     privacy: PrivacySettings = PrivacySettings()
     alerts: AlertSettings = AlertSettings()
     api: ApiSettings = ApiSettings()

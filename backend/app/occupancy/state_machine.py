@@ -5,12 +5,16 @@
       +---------------------+                                      v
     FREE / NEEDS_CLEANING <--leave_seconds-- CHECKING(leaving) <---+
                                                 |  guests back: OCCUPIED, same session
-    NEEDS_CLEANING --staff for clean_confirm_seconds | manual "cleaned"--> FREE
+    FREE --model: dirty--> NEEDS_CLEANING
+    NEEDS_CLEANING --model: clean | staff for clean_confirm_seconds | manual "cleaned"--> FREE
     any --pause() (camera offline)--> UNKNOWN --resume()--> FREE (known state)
 
 * Presence tolerates detection gaps shorter than ``presence_hold_seconds``.
-* After guests leave the table goes to ``after_leave_status``: FREE, or
-  NEEDS_CLEANING once a CleanlinessChecker exists (TODO).
+* ``obs.dirty`` is the confirmed verdict of the cleanliness model (occupancy/cleanliness.py),
+  None when it is off or has no verdict yet. After guests leave the table goes to
+  NEEDS_CLEANING / FREE by that verdict, else to ``after_leave_status``.
+* A manual "cleaned" wins over the model: the table stays FREE until the model sees it
+  clean once or new guests arrive, so a false "dirty" cannot bring the status back.
 * AWAY (guests away, belongings on the table) is a TODO hook: see ``_belongings_keep_table``.
 
 Structure follows the enter/leave/presence-hold design of
@@ -51,6 +55,7 @@ class TableStateMachine:
         self._absence_started: float | None = None
         self._staff_since: float | None = None
         self._before_arrival = TableStatus.FREE  # where a passer-by returns the table to
+        self._dirty_blocked = False  # manual "cleaned": ignore the model's "dirty" for now
         self._session_max = 0
 
     @staticmethod
@@ -74,6 +79,8 @@ class TableStateMachine:
         if self.session_started is not None:
             self._session_max = max(self._session_max, stable)
 
+        if obs.dirty is False or obs.guests > 0:
+            self._dirty_blocked = False  # seen clean, or a new visit begins
         if obs.guests > 0:
             self._last_seen = now
         present = self._last_seen is not None and now - self._last_seen <= self.cfg.presence_hold_seconds
@@ -126,14 +133,16 @@ class TableStateMachine:
                 left_at = self._absence_started
                 self.session_started = None
                 self._smoother.reset()
-                target = (
-                    TableStatus.NEEDS_CLEANING
-                    if cfg.after_leave_status == "needs_cleaning"
-                    else TableStatus.FREE
-                )
+                dirty = cfg.after_leave_status == "needs_cleaning" if obs.dirty is None else obs.dirty
+                target = TableStatus.NEEDS_CLEANING if dirty else TableStatus.FREE
                 return self._move(target, now, left_at, max_people=self._session_max)
 
+        if status is TableStatus.FREE and obs.dirty is True and not self._dirty_blocked:
+            return self._move(TableStatus.NEEDS_CLEANING, now, now)
+
         if status is TableStatus.NEEDS_CLEANING:
+            if obs.dirty is False:
+                return self._move(TableStatus.FREE, now, now)
             return self._check_cleaned_by_staff(obs, now)
         return []
 
@@ -150,8 +159,7 @@ class TableStateMachine:
     def _check_cleaned_by_staff(self, obs: TableObservation, now: float) -> list[StatusChange]:
         """NEEDS_CLEANING -> FREE once staff stood at the table for clean_confirm_seconds.
 
-        ``staff_present`` stays False until a StaffClassifier exists, so for now
-        only the manual "cleaned" action (or a future CleanlinessChecker) frees the table.
+        Needs ``staff_present`` (roaming-staff classifier or a model `staff` class).
         """
         if not obs.staff_present:
             self._staff_since = None
@@ -187,6 +195,7 @@ class TableStateMachine:
             if self.status is not TableStatus.NEEDS_CLEANING:
                 log.info("%s/%s: 'cleaned' ignored in status %s", self.camera_id, self.table_id, self.status)
                 return []
+            self._dirty_blocked = True
             return self._move(TableStatus.FREE, now, now, source="manual", action=action)
         reserved = action is ManualAction.RESERVE
         if reserved == self.reserved:
@@ -213,6 +222,7 @@ class TableStateMachine:
 
     def _reset_timers(self) -> None:
         self._last_seen = self._presence_started = self._absence_started = self._staff_since = None
+        self._dirty_blocked = False
         self._smoother.reset()
         self.raw_people, self.track_ids = 0, ()
 

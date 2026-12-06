@@ -5,10 +5,11 @@ from __future__ import annotations
 import logging
 from collections.abc import Callable
 
-from app.config import CameraConfig, Settings
+from app.config import CameraConfig, DetectionSettings, Settings, resolve_path
 from app.detection.base import Detector
 from app.events import EventBus
 from app.occupancy.clock import VideoClock
+from app.pipeline.cleanliness import CleanlinessMonitor
 from app.pipeline.worker import CameraWorker
 from app.simulation.simulator import SimConfig, Simulator
 from app.simulation.source import SimulatedDetector, SimulatedSource
@@ -28,15 +29,38 @@ class ZoneValidationError(ValueError):
         self.problems = problems
 
 
-def default_detector_factory(settings: Settings) -> Detector:
+def make_detector(cfg: DetectionSettings) -> Detector:
     # Heavy imports: only when a real model is needed.
-    if settings.detection.backend == "openvino":
+    if cfg.backend == "openvino":
         from app.detection.openvino import OpenVinoDetector
 
-        return OpenVinoDetector(settings.detection)
+        return OpenVinoDetector(cfg)
     from app.detection.rfdetr import RfDetrDetector
 
-    return RfDetrDetector(settings.detection)
+    return RfDetrDetector(cfg)
+
+
+def default_detector_factory(settings: Settings) -> Detector:
+    return make_detector(settings.detection)
+
+
+def default_cleanliness_factory(settings: Settings) -> Detector:
+    cfg = settings.cleanliness.detection_settings(settings.detection)
+    path = (
+        cfg.openvino_model_path()
+        if cfg.backend == "openvino"
+        else resolve_path(settings.cleanliness.checkpoint)
+    )
+    if not path.exists():
+        hint = (
+            "export it: python -m app.cli export-model --cleanliness"
+            if cfg.backend == "openvino"
+            else "train it with notebooks/finetune_colab.ipynb (TASK = table_dirty) and put it there"
+        )
+        raise FileNotFoundError(
+            f"cleanliness model not found: {path}; {hint}, or set cleanliness.enabled: false"
+        )
+    return make_detector(cfg)
 
 
 class PipelineManager:
@@ -46,12 +70,15 @@ class PipelineManager:
         bus: EventBus,
         repo: Repository | None,
         detector_factory: Callable[[Settings], Detector] = default_detector_factory,
+        cleanliness_factory: Callable[[Settings], Detector] = default_cleanliness_factory,
     ) -> None:
         self.settings = settings
         self.bus = bus
         self.repo = repo
         self._detector_factory = detector_factory
         self._detector: Detector | None = None
+        self._cleanliness_factory = cleanliness_factory
+        self._cleanliness_detector: Detector | None = None
         self.workers: dict[str, CameraWorker] = {}
 
     # ------------------------------------------------------------------ lifecycle
@@ -76,8 +103,17 @@ class PipelineManager:
             self.bus,
             self.repo,
             zones,
+            cleanliness=self._cleanliness_monitor(),
         )
         return self._add(worker)
+
+    def _cleanliness_monitor(self) -> CleanlinessMonitor | None:
+        """One monitor per camera around one shared model; None when cleanliness is off."""
+        if not self.settings.cleanliness.enabled:
+            return None
+        if self._cleanliness_detector is None:
+            self._cleanliness_detector = self._cleanliness_factory(self.settings)
+        return CleanlinessMonitor(self._cleanliness_detector, self.settings.cleanliness)
 
     def start_simulation(
         self, zones_file: str | None = None, speed: float = 1.0, seed: int = 0

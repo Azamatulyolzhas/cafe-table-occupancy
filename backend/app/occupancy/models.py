@@ -23,8 +23,9 @@ class TableObservation:
     guests: int = 0
     track_ids: frozenset[int] = frozenset()
     staff_present: bool = False  # TODO: filled once StaffClassifier exists
-    items: Mapping[str, int] = field(default_factory=dict)  # dishes on the table (TODO: NEEDS_CLEANING)
+    items: Mapping[str, int] = field(default_factory=dict)  # COCO dishes on the table (unused for now)
     belongings: Mapping[str, int] = field(default_factory=dict)  # bags, laptops (TODO: AWAY)
+    dirty: bool | None = None  # confirmed verdict of the cleanliness model; None = not known / off
 
 
 @dataclass(frozen=True)

@@ -14,7 +14,7 @@ class TableStatus(StrEnum):
     FREE = "free"
     CHECKING = "checking"  # timers are running (arrival or departure not confirmed yet)
     OCCUPIED = "occupied"
-    NEEDS_CLEANING = "needs_cleaning"  # TODO: needs a CleanlinessChecker (dishes left on the table)
+    NEEDS_CLEANING = "needs_cleaning"  # dishes left on an empty table (cleanliness model or manual mode)
     AWAY = "away"  # TODO: guests stepped away, belongings still on the table
     UNKNOWN = "unknown"  # camera offline: nothing is known
 

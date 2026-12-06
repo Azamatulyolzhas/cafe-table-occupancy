@@ -39,13 +39,13 @@ then README.md (Russian, user-facing docs) and THIRD_PARTY_LICENSES.md.
 
 ```powershell
 python tasks.py setup                                   # venv + deps + frontend; applies the workarounds above
-.venv\Scripts\python -m pytest -q                       # 69 tests, no camera/GPU/weights needed
+.venv\Scripts\python -m pytest -q                       # 85 tests, no camera/GPU/weights needed
 .venv\Scripts\python -m ruff check . ; .venv\Scripts\python -m ruff format .
 python tasks.py licenses                                # dependency license allowlist
 .venv\Scripts\python -m app.cli run --simulate          # full system without camera/model, http://127.0.0.1:8000
 .venv\Scripts\python -m app.cli --config configs/timelapse.yaml run   # demo on data/videos/test.mp4 (OpenVINO iGPU)
 .venv\Scripts\python -m app.cli simulate --staff 2 --compare          # guest filters on/off on the simulator
-.venv\Scripts\python -m app.cli export-model            # RF-DETR -> OpenVINO (data/models/)
+.venv\Scripts\python -m app.cli export-model            # RF-DETR -> OpenVINO (data/models/); --cleanliness: 2nd model
 .venv\Scripts\python -m app.cli dataset download|merge  # public fine-tuning data (needs ROBOFLOW_API_KEY in .env)
 .venv\Scripts\python -m app.cli dataset build table_dirty  # one-task set: own classes, filtered, re-split by day
 cd frontend; npm run build                              # dashboard served by the backend at /
@@ -59,6 +59,7 @@ sources/ (file/webcam/rtsp, latest-frame reader) -> pipeline/worker.py (per came
   tracking/bytetrack.py (Roboflow `trackers`)
   pipeline/guests.py GuestSelector: IgnoreZone + SettledFilter + RoamingStaffClassifier (+ model `staff` class)
       over occupancy/dwell.py DwellTracker
+  pipeline/cleanliness.py CleanlinessMonitor (2nd detector, table_dirty) -> TableObservation.dirty
   pipeline/observe.py -> occupancy/ (pure logic, no CV): state_machine.py FREE/CHECKING/OCCUPIED/
       NEEDS_CLEANING/AWAY/UNKNOWN with enter/leave/presence-hold timers, smoothing.py, clock.py (wall/video,
       time_scale), engine.py (OccupancyStrategy)
@@ -94,14 +95,23 @@ Findings that matter:
 
 ## Next steps (agreed direction, user decides order)
 
-1. Train the `table_dirty` model in Colab (dataset + notebook ready: `TASK = "table_dirty"`; the user runs
-   Colab, Colab clones the public repo so changes must be pushed first), then wire a second detector +
-   CleanlinessChecker (occupancy/cleanliness.py) → NEEDS_CLEANING.
+1. DONE (2026-12-06): NEEDS_CLEANING from a second detector, `cleanliness:` in settings (off by default;
+   weights `data/models/rfdetr-nano-table_dirty.pth`, gitignored). pipeline/cleanliness.py CleanlinessMonitor
+   (checks tables without guests every check_interval_seconds, one model call per check, box centre → table)
+   + occupancy/cleanliness.py CleanlinessVotes (confirm_checks streak, hysteresis) → TableObservation.dirty →
+   state machine (FREE↔NEEDS_CLEANING, leave target by verdict, manual "cleaned" blocks the model until seen
+   clean or new guests). Timelapse run: empty tables judged clean, no errors; the "guests left dishes" case is
+   only unit-tested (no such moment in test.mp4). OpenVINO export (`export-model --cleanliness`) matches PyTorch; Full HD frame: 790 ms PyTorch CPU,
+   140 ms OpenVINO iGPU, 210 ms OpenVINO CPU. Next: tune on client footage. Model trained in Colab (48 epochs, early stop; val mAP_50
+   plateaued ~0.77 from epoch ~6 → data-limited). Test days: mAP_50 0.735, F1 0.777 (P 0.77 / R 0.78),
+   mAP_75 0.08 (loose boxes: label extents vary, so match it to table zones by overlap, not IoU). It flags
+   "table with dishes", also while guests eat → only consult it when the table has no guests. Locally:
+   loads with RFDETR.from_checkpoint, 384 px.
 2. Client footage (real-time, 10–20+ min) → ground truth CSV → `app.cli evaluate`; full-body guest/staff
    labels (300–500 frames) for a proper staff class.
 3. GitHub Actions CI (tests + ruff on push).
 4. Alerts (service wait, uncleaned table, camera offline) + Telegram delivery; analytics metrics.
 5. Pilot hardening: API auth (none yet), autostart on the mini-PC, Docker build check, Alembic.
 
-Known gaps: SeatedFilter (pose) deferred — rfdetr only ships an XLarge keypoint *preview* whose weight
+Known gaps: cleanliness not validated on real footage; a laid table may look dirty; SeatedFilter (pose) deferred — rfdetr only ships an XLarge keypoint *preview* whose weight
 license is not confirmed; uniform-colour staff vote; GhostFilter; AWAY; alerts/analytics are stubs.

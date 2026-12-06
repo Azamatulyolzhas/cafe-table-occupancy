@@ -30,3 +30,10 @@ occupancy:
   time_scale: 5        # 1 s of video = 5 s in the scene: enter 5 s = 1 s of video, leave 20 s = 4 s
   presence_hold_seconds: 5  # = 1 s of video: timelapse motion blur hides seated guests for a few frames
   enter_seconds: 10         # = 2 s of video: a waiter's stop or a blurred passer-by lasts ~1 s here
+
+# NEEDS_CLEANING from the table_dirty model (weights are not in git: notebooks/finetune_colab.ipynb,
+# then `python -m app.cli export-model --cleanliness`). Uncomment to try it on the demo:
+# cleanliness:
+#   enabled: true
+#   backend: openvino
+#   device: gpu
